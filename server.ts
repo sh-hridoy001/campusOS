@@ -15,16 +15,39 @@ import {
   formatCampusKnowledgeForAI,
 } from './src/data/campusKnowledge.ts';
 
-const __filename = fileURLToPath(import.meta.url);
+const __filename =
+  typeof import.meta?.url === 'string' && import.meta.url
+    ? fileURLToPath(import.meta.url)
+    : path.resolve(process.cwd(), 'server.ts');
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 
-const firebaseConfigPath = path.resolve(__dirname, 'firebase-applet-config.json');
-const firebaseAppletConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf-8')) as {
+function loadFirebaseAppletConfig(): {
   projectId: string;
   firestoreDatabaseId?: string;
-};
+} {
+  const candidates = [
+    path.resolve(__dirname, 'firebase-applet-config.json'),
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+  ];
+  for (const configPath of candidates) {
+    if (fs.existsSync(configPath)) {
+      return JSON.parse(fs.readFileSync(configPath, 'utf-8')) as {
+        projectId: string;
+        firestoreDatabaseId?: string;
+      };
+    }
+  }
+  return {
+    projectId: process.env.FIREBASE_PROJECT_ID || 'campusos-839f7',
+    firestoreDatabaseId:
+      process.env.FIREBASE_DATABASE_ID ||
+      'ai-studio-campusosintellig-ceddd321-39aa-41dc-9b5c-5ea03c9d1ba3',
+  };
+}
+
+const firebaseAppletConfig = loadFirebaseAppletConfig();
 
 const adminApp = getApps().length
   ? getApp()
@@ -341,6 +364,10 @@ export function createExpressApp(deps: ServerDeps = {}) {
 
   const app = express();
   app.use(express.json({ limit: '25mb' }));
+
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ ok: true });
+  });
 
   // 0. Trusted Role Management (Admin Custom Claims)
   app.post(
@@ -940,7 +967,7 @@ async function startServer() {
 }
 
 function isMainEntrypoint(): boolean {
-  if (!process.argv[1]) {
+  if (!process.argv[1] || typeof import.meta?.url !== 'string' || !import.meta.url) {
     return false;
   }
   try {

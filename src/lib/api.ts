@@ -28,6 +28,11 @@ async function apiRequest<T>(
     if (typeof data?.error === 'string' && data.error.trim()) {
       throw new Error(data.error);
     }
+    if (res.status === 404) {
+      throw new Error(
+        'ব্যাকএন্ড API সার্ভার (/api) পাওয়া যায়নি (404)। অনুগ্রহ করে সার্ভার বা Netlify Functions কনফিগারেশনসহ নতুন করে ডিপ্লয় করুন।',
+      );
+    }
     if (res.status === 502 || res.status === 503 || res.status === 504) {
       throw new Error(
         'সার্ভার এখন একটু ব্যস্ত আছে, অনুগ্রহ করে কয়েক সেকেন্ড পর আবার চেষ্টা করুন।',
