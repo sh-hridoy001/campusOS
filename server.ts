@@ -157,7 +157,7 @@ const BUSY_ERROR_BANGLA =
   'সার্ভার এখন একটু ব্যস্ত আছে, অনুগ্রহ করে কয়েক সেকেন্ড পর আবার চেষ্টা করুন।';
 
 const GEMINI_MODEL_CASCADE = [
-  'gemini-4-hydrogen',
+  'gemini-2.5-flash-lite',
   'gemini-3.1-flash-lite',
 ] as const;
 
