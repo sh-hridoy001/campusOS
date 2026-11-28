@@ -75,15 +75,23 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    // Never let a pending/blocked Google popup lock out email/password submission
+    setGoogleLoading(false);
 
     if (!email.trim() || !password) {
       setError('Please enter both your email address and password.');
       return;
     }
 
-    if (mode === 'signup' && !fullName.trim()) {
-      setError('Please enter your full name.');
-      return;
+    if (mode === 'signup') {
+      if (!fullName.trim()) {
+        setError('Please enter your full name.');
+        return;
+      }
+      if (password.length < 6) {
+        setError('Password must be at least 6 characters long.');
+        return;
+      }
     }
 
     setLoading(true);
@@ -98,6 +106,23 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
       } else {
         const cleanName = fullName.trim().slice(0, 120);
         const cleanEmail = email.trim().slice(0, 200);
+
+        try {
+          window.sessionStorage.setItem(
+            'campusos_pending_signup',
+            JSON.stringify({
+              full_name: cleanName,
+              department,
+              shift,
+              semester,
+              email: cleanEmail.toLowerCase(),
+              ts: Date.now(),
+            }),
+          );
+        } catch {
+          // Ignore storage restrictions
+        }
+
         const credential = await createUserWithEmailAndPassword(
           auth,
           cleanEmail,
@@ -121,6 +146,11 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
             email: cleanEmail,
             created_at: serverTimestamp(),
           });
+          try {
+            window.sessionStorage.removeItem('campusos_pending_signup');
+          } catch {
+            // Ignore
+          }
         } catch (firestoreErr) {
           handleFirestoreError(
             firestoreErr,
@@ -279,21 +309,6 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
               </button>
             </div>
 
-            <AnimatePresence>
-              {error && (
-                <motion.div
-                  initial={{ opacity: 0, y: -6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
-                  transition={{ duration: 0.16 }}
-                  className="mb-5 p-3.5 rounded-lg border border-red-200 bg-red-50 text-red-800 text-sm flex items-start gap-2.5"
-                >
-                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                  <span>{error}</span>
-                </motion.div>
-              )}
-            </AnimatePresence>
-
             {/* Google Sign-In */}
             <button
               type="button"
@@ -323,6 +338,19 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                 {googleLoading ? 'Connecting with Google...' : 'Continue with Google'}
               </span>
             </button>
+
+            {googleLoading && (
+              <div className="mt-2 flex items-center justify-between text-xs text-slate-500">
+                <span>Complete sign-in in the Google popup window.</span>
+                <button
+                  type="button"
+                  onClick={() => setGoogleLoading(false)}
+                  className="font-semibold text-blue-700 hover:text-blue-800 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
 
             <div className="my-5 flex items-center gap-3 text-xs text-slate-400">
               <div className="flex-1 h-px bg-slate-200" />
@@ -491,9 +519,25 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                 )}
               </AnimatePresence>
 
+              <AnimatePresence>
+                {error && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.16 }}
+                    role="alert"
+                    className="p-3.5 rounded-lg border border-red-200 bg-red-50 text-red-800 text-xs sm:text-sm flex items-start gap-2.5"
+                  >
+                    <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                    <span>{error}</span>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
               <button
                 type="submit"
-                disabled={loading || googleLoading}
+                disabled={loading}
                 className="w-full py-2.5 px-4 rounded-lg bg-blue-700 text-white text-sm font-semibold hover:bg-blue-800 hover:shadow-sm disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-150 active:scale-[0.98] cursor-pointer"
               >
                 {loading

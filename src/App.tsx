@@ -235,6 +235,11 @@ export default function App() {
         }
 
         if (snap.exists()) {
+          try {
+            window.sessionStorage.removeItem('campusos_pending_signup');
+          } catch {
+            // Ignore
+          }
           const raw = snap.data();
           const loadedProfile: UserProfile = {
             uid: typeof raw.uid === 'string' ? raw.uid : firebaseUser.uid,
@@ -266,15 +271,58 @@ export default function App() {
           setDataError(null);
         } else {
           setProfile(null);
-          setOnboardName(
+          let hasRecentPendingSignup = false;
+          let defaultName =
             firebaseUser.displayName ||
-              firebaseUser.email?.split('@')[0] ||
-              'BSPI Member',
+            firebaseUser.email?.split('@')[0] ||
+            'BSPI Member';
+          try {
+            const rawPending = window.sessionStorage.getItem(
+              'campusos_pending_signup',
+            );
+            if (rawPending) {
+              const parsed = JSON.parse(rawPending) as {
+                full_name?: string;
+                department?: string;
+                shift?: string;
+                semester?: string;
+                email?: string;
+                ts?: number;
+              };
+              const isFresh =
+                typeof parsed.ts === 'number' &&
+                Date.now() - parsed.ts < 120000;
+              const matchesEmail =
+                !parsed.email ||
+                parsed.email === (firebaseUser.email || '').toLowerCase();
+              if (isFresh && matchesEmail) {
+                hasRecentPendingSignup = true;
+                if (parsed.full_name) defaultName = parsed.full_name;
+                if (
+                  parsed.department &&
+                  (BSPI_DEPARTMENTS as readonly string[]).includes(
+                    parsed.department,
+                  )
+                ) {
+                  setOnboardDept(parsed.department);
+                }
+                const nextShift = normalizeShift(parsed.shift);
+                if (nextShift) setOnboardShift(nextShift);
+                const nextSem = normalizeSemester(parsed.semester);
+                if (nextSem) setOnboardSemester(nextSem);
+              }
+            }
+          } catch {
+            // Ignore malformed storage
+          }
+          setOnboardName(defaultName);
+          onboardingTimerRef.current = window.setTimeout(
+            () => {
+              setNeedsOnboarding(true);
+              setProfileLoading(false);
+            },
+            hasRecentPendingSignup ? 2200 : 750,
           );
-          onboardingTimerRef.current = window.setTimeout(() => {
-            setNeedsOnboarding(true);
-            setProfileLoading(false);
-          }, 750);
         }
       },
       (err) => {

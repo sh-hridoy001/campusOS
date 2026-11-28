@@ -104,6 +104,8 @@ export function formatFirebaseError(err: unknown): string {
     switch (code) {
       case 'auth/operation-not-allowed':
         return 'Email/Password sign-in is not enabled in Firebase Console yet. Enable it under Authentication > Sign-in method, or use Continue with Google.';
+      case 'auth/admin-restricted-operation':
+        return 'New account registration is currently restricted in Firebase Console (Authentication > Settings > User actions).';
       case 'auth/email-already-in-use':
         return 'An account with this email address already exists. Try signing in instead.';
       case 'auth/invalid-email':
@@ -118,8 +120,14 @@ export function formatFirebaseError(err: unknown): string {
         return 'Too many attempts. Please wait a moment and try again.';
       case 'auth/popup-closed-by-user':
         return 'Google sign-in popup was closed before completing.';
+      case 'auth/popup-blocked':
+        return 'Google sign-in popup was blocked by your browser. Please allow popups or sign up with email and password.';
+      case 'auth/cancelled-popup-request':
+        return 'Previous Google sign-in request was cancelled. Please try again.';
+      case 'auth/network-request-failed':
+        return 'Network error while connecting to Firebase. Please check your internet connection and try again.';
       case 'auth/unauthorized-domain':
-        return 'This preview domain is not yet authorized in Firebase Console > Authentication > Settings > Authorized domains.';
+        return 'This domain is not authorized in Firebase Console > Authentication > Settings > Authorized domains.';
       case 'permission-denied':
         return 'Permission denied by Firestore security rules. Verify your account role and permissions.';
       default:
