@@ -43,13 +43,9 @@ export function AssistantPanel({
     {
       id: 'welcome',
       role: 'assistant',
-      text: `স্বাগতম **${profile.full_name}**! আমি **${BSPI_INSTITUTE.shortName} (কাপ্তাই)**-এর AI Campus Assistant। আমার কাছে বর্তমানে **${notices.length}টি অফিসিয়াল নোটিশ** এবং **${routines.length}টি ক্লাস রুটিন স্লটের** তথ্য রয়েছে।
+      text: `হ্যালো **${profile.full_name}**! আমি **${BSPI_INSTITUTE.shortName}**-এর AI Assistant (${notices.length}টি নোটিশ ও ${routines.length}টি রুটিন স্লট যুক্ত আছে)।
 
-আপনার **${profile.department}**${profile.shift ? ` (**${profile.shift}**` : ''}${profile.semester ? ` · **${profile.semester}**)` : profile.shift ? ')' : ''}-এর বিষয়ে যেকোনো প্রশ্ন **বাংলায়** অথবা **Banglish**-এ করতে পারেন:
-
-* আজকের ও পুরো সপ্তাহের ক্লাস রুটিন ও রুম নম্বর
-* **প্রবিধান ২০২২** অনুযায়ী BSPI-এর ৬টি টেকনোলজির বুকলিস্ট ও বিষয় কোড
-* সাম্প্রতিক পরীক্ষা, ভর্তি বা উপবৃত্তি সংক্রান্ত নোটিশ`,
+**${profile.department}**${profile.shift ? ` (${profile.shift}` : ''}${profile.semester ? ` · ${profile.semester})` : profile.shift ? ')' : ''} নিয়ে বাংলা বা Banglish-এ সরাসরি প্রশ্ন করুন—যেমন আজকের ক্লাস, প্রবিধান ২০২২ বুকলিস্ট বা সাম্প্রতিক নোটিশ।`,
     },
   ]);
   const [input, setInput] = useState('');

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BookOpen,
   Building2,
@@ -6,6 +6,8 @@ import {
   Droplets,
   GraduationCap,
   IdCard,
+  Layers,
+  Lock,
   Mail,
   Phone,
   ShieldCheck,
@@ -16,8 +18,11 @@ import {
   type CampusFacultyRecord,
   type CampusStudentRecord,
   type SemesterType,
+  type StudentPrivateInfo,
+  type UserRole,
 } from '../types';
 import { isSafeImageSrc } from '../lib/imageUtils';
+import { fetchStudentPrivateInfo } from '../lib/studentDirectory';
 
 export type SelectedBioTarget =
   | { kind: 'student'; record: CampusStudentRecord }
@@ -99,22 +104,94 @@ export function AvatarBadge({
 
 interface BioDataModalProps {
   target: SelectedBioTarget | null;
+  viewerRole: UserRole;
+  viewerUid: string;
   onClose: () => void;
 }
 
-export function BioDataModal({ target, onClose }: BioDataModalProps) {
+export function BioDataModal({
+  target,
+  viewerRole,
+  viewerUid,
+  onClose,
+}: BioDataModalProps) {
+  const [privateInfo, setPrivateInfo] = useState<StudentPrivateInfo | null>(null);
+  const [loadingPrivate, setLoadingPrivate] = useState(false);
+
+  const isStudent = target?.kind === 'student';
+  const studentId = isStudent ? target.record.id : null;
+  const canViewStudentPII =
+    isStudent &&
+    (viewerRole === 'admin' ||
+      viewerRole === 'teacher' ||
+      studentId === viewerUid);
+
+  useEffect(() => {
+    if (!isStudent || !studentId || !canViewStudentPII) {
+      setPrivateInfo(null);
+      setLoadingPrivate(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingPrivate(true);
+    void fetchStudentPrivateInfo(studentId)
+      .then((info) => {
+        if (!cancelled) {
+          setPrivateInfo(info);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPrivateInfo(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingPrivate(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isStudent, studentId, canViewStudentPII]);
+
   if (!target) return null;
 
-  const isStudent = target.kind === 'student';
   const s = isStudent ? target.record : null;
   const f = !isStudent ? target.record : null;
 
   const fullName = target.record.full_name;
   const photoUrl = target.record.photo_url;
-  const email = isStudent ? s?.contact_email : f?.contact_email;
-  const phone = isStudent ? s?.phone : f?.contact_phone;
+
+  const resolvedReg = canViewStudentPII
+    ? privateInfo?.registration_number || s?.registration_number || ''
+    : '';
+  const resolvedBlood = canViewStudentPII
+    ? privateInfo?.blood_group || s?.blood_group || ''
+    : '';
+  const resolvedBio = isStudent
+    ? canViewStudentPII
+      ? privateInfo?.bio || s?.bio || ''
+      : ''
+    : f?.bio || '';
+
+  const email = isStudent
+    ? canViewStudentPII
+      ? privateInfo?.contact_email || s?.contact_email
+      : undefined
+    : f?.contact_email;
+  const phone = isStudent
+    ? canViewStudentPII
+      ? privateInfo?.phone || s?.phone
+      : undefined
+    : f?.contact_phone;
+
   const mailHref = email ? sanitizeMailHref(email) : null;
   const phoneHref = phone ? sanitizePhoneHref(phone) : null;
+
+  const batchDisplay = s ? s.batch || s.session || '' : '';
 
   return (
     <div
@@ -136,7 +213,11 @@ export function BioDataModal({ target, onClose }: BioDataModalProps) {
               <UserCheck className="w-4 h-4 shrink-0" />
             )}
             <span>
-              {isStudent ? 'শিক্ষার্থী প্রোফাইল ও বায়োডাটা' : 'শিক্ষক প্রোফাইল ও বায়োডাটা'}
+              {isStudent
+                ? canViewStudentPII
+                  ? 'শিক্ষার্থী প্রোফাইল ও বায়োডাটা'
+                  : 'শিক্ষার্থী পরিচিতি (পাবলিক প্রোফাইল)'
+                : 'শিক্ষক প্রোফাইল ও বায়োডাটা'}
             </span>
           </div>
           <button
@@ -210,25 +291,44 @@ export function BioDataModal({ target, onClose }: BioDataModalProps) {
                   </p>
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 sm:col-span-2">
                   <p className="text-slate-500 flex items-center gap-1.5">
-                    <IdCard className="w-3.5 h-3.5 text-slate-400" />
-                    <span>রেজিস্ট্রেশন নম্বর</span>
+                    <Layers className="w-3.5 h-3.5 text-slate-400" />
+                    <span>ব্যাচ ও সেকশন</span>
                   </p>
-                  <p className="mt-1 text-sm font-mono font-semibold text-slate-900 tabular-nums">
-                    {s.registration_number || 'উল্লেখ নেই'}
+                  <p className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">
+                    {batchDisplay ? `ব্যাচ: ${batchDisplay}` : 'ব্যাচ: উল্লেখ নেই'}
+                    {' · '}
+                    {s.section ? `সেকশন: ${s.section}` : 'সেকশন: —'}
                   </p>
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
-                  <p className="text-slate-500 flex items-center gap-1.5">
-                    <Droplets className="w-3.5 h-3.5 text-slate-400" />
-                    <span>সেশন ও রক্তের গ্রুপ</span>
-                  </p>
-                  <p className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">
-                    {s.session || '—'} · {s.blood_group || '—'}
-                  </p>
-                </div>
+                {canViewStudentPII && (
+                  <>
+                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+                      <p className="text-slate-500 flex items-center gap-1.5">
+                        <IdCard className="w-3.5 h-3.5 text-slate-400" />
+                        <span>রেজিস্ট্রেশন নম্বর</span>
+                      </p>
+                      <p className="mt-1 text-sm font-mono font-semibold text-slate-900 tabular-nums">
+                        {loadingPrivate
+                          ? 'লোড হচ্ছে...'
+                          : resolvedReg || 'উল্লেখ নেই'}
+                      </p>
+                    </div>
+
+                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+                      <p className="text-slate-500 flex items-center gap-1.5">
+                        <Droplets className="w-3.5 h-3.5 text-slate-400" />
+                        <span>সেশন ও রক্তের গ্রুপ</span>
+                      </p>
+                      <p className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">
+                        {s.session || '—'} ·{' '}
+                        {loadingPrivate ? '...' : resolvedBlood || '—'}
+                      </p>
+                    </div>
+                  </>
+                )}
               </>
             ) : f ? (
               <>
@@ -269,8 +369,18 @@ export function BioDataModal({ target, onClose }: BioDataModalProps) {
             ) : null}
           </div>
 
-          {/* Contact Information */}
-          {(phone || email) && (
+          {/* Role-Protected Privacy Notice for General Students */}
+          {isStudent && !canViewStudentPII && (
+            <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-600 flex items-start gap-2.5">
+              <Lock className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+              <span>
+                শিক্ষার্থীর ব্যক্তিগত ফোন নম্বর, ইমেইল, রেজিস্ট্রেশন নম্বর ও ঠিকানা প্রাইভেসি নীতিমালা অনুযায়ী শুধুমাত্র শিক্ষক, অ্যাডমিন ও সংশ্লিষ্ট শিক্ষার্থীর জন্য সংরক্ষিত।
+              </span>
+            </div>
+          )}
+
+          {/* Contact Information (Teachers + Authorized Student Viewers) */}
+          {(!isStudent || canViewStudentPII) && (phone || email) && (
             <div className="pt-4 border-t border-slate-200/80 space-y-2.5">
               <p className="text-xs font-semibold text-slate-500">যোগাযোগের তথ্য</p>
               <div className="grid sm:grid-cols-2 gap-2.5 text-xs">
@@ -309,11 +419,11 @@ export function BioDataModal({ target, onClose }: BioDataModalProps) {
           )}
 
           {/* Bio Note */}
-          {target.record.bio && (
+          {resolvedBio && (
             <div className="pt-4 border-t border-slate-200/80 space-y-1.5">
               <p className="text-xs font-semibold text-slate-500">সংক্ষিপ্ত পরিচিতি</p>
               <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">
-                {target.record.bio}
+                {resolvedBio}
               </p>
             </div>
           )}

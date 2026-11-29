@@ -339,9 +339,9 @@ export function OverviewPanel({
             },
           ]),
     {
-      id: 'campus-directory',
-      title: 'ক্যাম্পাস ডিরেক্টরি',
-      subtitle: '৬টি টেকনোলজির পরিসংখ্যান, শিক্ষক ও শিক্ষার্থী তালিকা দেখুন',
+      id: 'student-directory',
+      title: 'শিক্ষার্থী ডিরেক্টরি',
+      subtitle: '৬টি টেকনোলজি, সেমিস্টার, শিফট, ব্যাচ ও রোল ভিত্তিক তালিকা',
       meta: `${campusStudents.length} শিক্ষার্থী · ${campusFaculty.length} শিক্ষক`,
       icon: Users,
     },
@@ -371,7 +371,7 @@ export function OverviewPanel({
         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
         className="bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-2xl shadow-xs p-5 sm:p-7"
       >
-        <div className="flex flex-col md:flex-row md:items-start justify-between gap-5">
+        <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-5">
           <div className="space-y-2.5 min-w-0 flex-1">
             <p className="text-xs font-medium text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="font-semibold text-blue-800">
@@ -400,7 +400,7 @@ export function OverviewPanel({
           </div>
 
           {/* Date & Campus Status Box */}
-          <div className="px-4 py-3 rounded-xl bg-slate-50/90 border border-slate-200/80 text-left md:w-64 shrink-0">
+          <div className="px-4 py-3 rounded-xl bg-slate-50/90 border border-slate-200/80 text-left xl:w-64 shrink-0">
             <p className="text-xs font-semibold text-slate-900 tabular-nums">
               {todayNameBn}, {formattedDateBn}
             </p>
@@ -452,11 +452,20 @@ export function OverviewPanel({
 
           <button
             type="button"
-            onClick={() => onNavigate('campus-directory')}
+            onClick={() => onNavigate('student-directory')}
             className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs sm:text-sm font-semibold hover:bg-slate-50 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Users className="w-4 h-4" />
-            <span>ক্যাম্পাস ডিরেক্টরি</span>
+            <span>শিক্ষার্থী ডিরেক্টরি</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('teacher-directory')}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs sm:text-sm font-semibold hover:bg-slate-50 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <GraduationCap className="w-4 h-4" />
+            <span>শিক্ষক ডিরেক্টরি</span>
           </button>
 
           {onOpenProfile && (

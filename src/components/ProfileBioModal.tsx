@@ -9,6 +9,10 @@ import {
 } from '../lib/firebase';
 import { compressProfileImage } from '../lib/imageUtils';
 import {
+  fetchStudentPrivateInfo,
+  upsertStudentDirectoryRecord,
+} from '../lib/studentDirectory';
+import {
   BLOOD_GROUPS,
   BSPI_DEPARTMENTS,
   FACULTY_SHIFTS,
@@ -84,6 +88,8 @@ export function ProfileBioModal({
     profile.semester ?? '1st Semester',
   );
   const [sessionYear, setSessionYear] = useState('');
+  const [batch, setBatch] = useState('');
+  const [section, setSection] = useState('');
   const [bloodGroup, setBloodGroup] = useState('');
 
   // Teacher-only fields
@@ -130,6 +136,8 @@ export function ProfileBioModal({
       setStudentShift(existingStudent.shift || '1st Shift');
       setSemester(existingStudent.semester || '1st Semester');
       setSessionYear(existingStudent.session || '');
+      setBatch(existingStudent.batch || '');
+      setSection(existingStudent.section || '');
       setBloodGroup(existingStudent.blood_group || '');
     } else {
       setFullName(profile.full_name);
@@ -146,6 +154,8 @@ export function ProfileBioModal({
       setStudentShift(profile.shift ?? '1st Shift');
       setSemester(profile.semester ?? '1st Semester');
       setSessionYear('');
+      setBatch('');
+      setSection('');
       setBloodGroup('');
       setDesignation('Instructor');
       setIsGuestTeacher(false);
@@ -154,6 +164,34 @@ export function ProfileBioModal({
       setSubjects('');
     }
   }, [open, profile, existingStudent, existingFaculty]);
+
+  useEffect(() => {
+    if (!open || bioType !== 'student') return;
+    let cancelled = false;
+    void fetchStudentPrivateInfo(profile.uid)
+      .then((priv) => {
+        if (cancelled || !priv) return;
+        if (priv.registration_number !== undefined) {
+          setRegNumber(priv.registration_number);
+        }
+        if (priv.contact_email) {
+          setContactEmail(priv.contact_email);
+        }
+        if (priv.phone !== undefined) {
+          setPhone(priv.phone);
+        }
+        if (priv.blood_group !== undefined) {
+          setBloodGroup(priv.blood_group);
+        }
+        if (priv.bio !== undefined) {
+          setBio(priv.bio);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, bioType, profile.uid]);
 
   if (!open) return null;
 
@@ -212,41 +250,30 @@ export function ProfileBioModal({
         );
       }
 
-      // 2. Create or update public bio-data profile in campus_students / campus_faculty
+      // 2. Create or update bio-data profile in campus_students (+ private/info) / campus_faculty
       if (bioType === 'student') {
-        const studentRef = doc(db, 'campus_students', profile.uid);
-        const snap = await getDoc(studentRef);
-        const payload = {
-          full_name: cleanName,
-          roll_number: rollNumber.trim().slice(0, 40),
-          registration_number: regNumber.trim().slice(0, 40),
-          department,
-          shift: studentShift,
-          semester,
-          contact_email: contactEmail.trim().slice(0, 160),
-          phone: phone.trim().slice(0, 40),
-          session: sessionYear.trim().slice(0, 30),
-          blood_group: bloodGroup.trim().slice(0, 10),
-          bio: bio.trim().slice(0, 500),
-          photo_url: photoUrl,
-        };
-        try {
-          if (snap.exists()) {
-            await updateDoc(studentRef, payload);
-          } else {
-            await setDoc(studentRef, {
-              ...payload,
-              created_by: profile.uid,
-              created_at: serverTimestamp(),
-            });
-          }
-        } catch (firestoreErr) {
-          handleFirestoreError(
-            firestoreErr,
-            snap.exists() ? OperationType.UPDATE : OperationType.CREATE,
-            `campus_students/${profile.uid}`,
-          );
-        }
+        await upsertStudentDirectoryRecord({
+          studentId: profile.uid,
+          actorUid: profile.uid,
+          publicData: {
+            full_name: cleanName,
+            roll_number: rollNumber,
+            department,
+            shift: studentShift,
+            semester,
+            batch,
+            section,
+            session: sessionYear,
+            photo_url: photoUrl,
+          },
+          privateData: {
+            registration_number: regNumber,
+            contact_email: contactEmail,
+            phone,
+            blood_group: bloodGroup,
+            bio,
+          },
+        });
       } else {
         const facultyRef = doc(db, 'campus_faculty', profile.uid);
         const snap = await getDoc(facultyRef);
@@ -530,6 +557,32 @@ export function ProfileBioModal({
                     </option>
                   ))}
                 </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  ব্যাচ (Batch)
+                </label>
+                <input
+                  type="text"
+                  maxLength={30}
+                  value={batch}
+                  onChange={(e) => setBatch(e.target.value)}
+                  placeholder="যেমন: ২০২৩ বা ৫৮তম"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  সেকশন (Section)
+                </label>
+                <input
+                  type="text"
+                  maxLength={20}
+                  value={section}
+                  onChange={(e) => setSection(e.target.value)}
+                  placeholder="যেমন: A / B"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                />
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">

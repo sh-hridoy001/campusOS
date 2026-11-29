@@ -18,6 +18,8 @@ export interface ValidatedStudentImportRow {
   department: BspiDepartmentName;
   shift: ShiftType;
   semester: SemesterType;
+  batch: string;
+  section: string;
 }
 
 export interface ValidatedFacultyImportRow {
@@ -461,6 +463,14 @@ export function validateStudentImportRecords(
     ]);
     const rawShift = pickField(record, ['shift', 'শিফট']);
     const rawSemester = pickField(record, ['semester', 'sem', 'সেমিস্টার']);
+    const batch = pickField(record, ['batch', 'batch_no', 'ব্যাচ']).slice(0, 30);
+    const section = pickField(record, [
+      'section',
+      'sec',
+      'group',
+      'সেকশন',
+      'শাখা',
+    ]).slice(0, 20);
 
     if (!fullName) errors.push('নাম খালি রাখা যাবে না');
     if (!rollNumber) errors.push('রোল নম্বর খালি রাখা যাবে না');
@@ -494,6 +504,8 @@ export function validateStudentImportRecords(
         department: deptResult.value,
         shift: shiftResult.value,
         semester: semResult.value,
+        batch,
+        section,
       });
     }
   }
@@ -707,11 +719,11 @@ export async function parseBulkImportFile(
 export function buildSampleCsv(kind: ImportEntityKind): string {
   if (kind === 'students') {
     const rows = [
-      ['full_name', 'roll_number', 'registration_number', 'department', 'shift', 'semester'],
-      ['তানভীর আহমেদ', '654321', '1502234567', 'Computer Science & Technology', '1st Shift', '4th Semester'],
-      ['সাবিনা ইয়াসমিন', '654322', '1502234568', 'Electrical Technology', '2nd Shift', '6th Semester'],
-      ['মো. রাকিবুল ইসলাম', '654323', '1502234569', 'Mechanical Technology', '1st Shift', '2nd Semester'],
-      ['আরিফুল হক', '654324', '1502234570', 'Civil (Wood) Technology', '1st Shift', '5th Semester'],
+      ['full_name', 'roll_number', 'registration_number', 'department', 'shift', 'semester', 'batch', 'section'],
+      ['তানভীর আহমেদ', '654321', '1502234567', 'Computer Science & Technology', '1st Shift', '4th Semester', '2022-23', 'A'],
+      ['সাবিনা ইয়াসমিন', '654322', '1502234568', 'Electrical Technology', '2nd Shift', '6th Semester', '2021-22', 'B'],
+      ['মো. রাকিবুল ইসলাম', '654323', '1502234569', 'Mechanical Technology', '1st Shift', '2nd Semester', '2023-24', 'A'],
+      ['আরিফুল হক', '654324', '1502234570', 'Civil (Wood) Technology', '1st Shift', '5th Semester', '2022-23', 'A'],
     ];
     return `\uFEFF${rows.map((r) => r.map((v) => `"${v}"`).join(',')).join('\n')}`;
   }

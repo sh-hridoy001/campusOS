@@ -1,0 +1,530 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  Building2,
+  LayoutGrid,
+  RotateCcw,
+  Search,
+  ShieldCheck,
+  Table2,
+  Upload,
+  Users,
+  X,
+} from 'lucide-react';
+import { BSPI_INSTITUTE } from '../data/bspi';
+import {
+  BSPI_DEPARTMENTS,
+  SEMESTERS,
+  SHIFTS,
+  type ActiveTab,
+  type BspiDepartmentName,
+  type CampusStudentRecord,
+  type SemesterType,
+  type UserProfile,
+} from '../types';
+import { AvatarBadge, type SelectedBioTarget } from './BioDataModal';
+
+interface StudentDirectoryPanelProps {
+  profile: UserProfile;
+  campusStudents: CampusStudentRecord[];
+  loading: boolean;
+  onNavigate: (tab: ActiveTab) => void;
+  onSelectBioTarget: (target: SelectedBioTarget) => void;
+}
+
+type ViewMode = 'card' | 'table';
+
+const DEPT_DISPLAY_BN: Record<BspiDepartmentName, string> = {
+  'Computer Science & Technology': 'Computer Science & Technology (85)',
+  'Electrical Technology': 'Electrical Technology (67)',
+  'Mechanical Technology': 'Mechanical Technology (70)',
+  'Automobile Technology': 'Automobile Technology (62)',
+  'Construction Technology': 'Construction Technology (88)',
+  'Civil (Wood) Technology': 'Civil (Wood) Technology (65)',
+};
+
+const SEMESTER_BN: Record<SemesterType, string> = {
+  '1st Semester': '১ম সেমিস্টার',
+  '2nd Semester': '২য় সেমিস্টার',
+  '3rd Semester': '৩য় সেমিস্টার',
+  '4th Semester': '৪র্থ সেমিস্টার',
+  '5th Semester': '৫ম সেমিস্টার',
+  '6th Semester': '৬ষ্ঠ সেমিস্টার',
+  '7th Semester': '৭ম সেমিস্টার',
+  '8th Semester': '৮ম সেমিস্টার',
+};
+
+const SHIFT_BN: Record<string, string> = {
+  '1st Shift': '১ম শিফট',
+  '2nd Shift': '২য় শিফট',
+};
+
+export function StudentDirectoryPanel({
+  profile,
+  campusStudents,
+  loading,
+  onNavigate,
+  onSelectBioTarget,
+}: StudentDirectoryPanelProps) {
+  const [deptFilter, setDeptFilter] = useState<string>('All');
+  const [semesterFilter, setSemesterFilter] = useState<string>('All');
+  const [shiftFilter, setShiftFilter] = useState<string>('All');
+  const [batchFilter, setBatchFilter] = useState<string>('All');
+  const [sectionFilter, setSectionFilter] = useState<string>('All');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [viewMode, setViewMode] = useState<ViewMode>('card');
+
+  const deptCounts = useMemo(() => {
+    const map = new Map<BspiDepartmentName, number>();
+    for (const d of BSPI_DEPARTMENTS) map.set(d, 0);
+    for (const s of campusStudents) {
+      if (map.has(s.department)) {
+        map.set(s.department, (map.get(s.department) ?? 0) + 1);
+      }
+    }
+    return map;
+  }, [campusStudents]);
+
+  const batchOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of campusStudents) {
+      const val = (s.batch || s.session || '').trim();
+      if (val) set.add(val);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  }, [campusStudents]);
+
+  const sectionOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of campusStudents) {
+      const val = (s.section || '').trim();
+      if (val) set.add(val);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [campusStudents]);
+
+  const filteredStudents = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return campusStudents
+      .filter((s) => {
+        if (deptFilter !== 'All' && s.department !== deptFilter) return false;
+        if (semesterFilter !== 'All' && s.semester !== semesterFilter) return false;
+        if (shiftFilter !== 'All' && s.shift !== shiftFilter) return false;
+        if (batchFilter !== 'All') {
+          const studentBatch = (s.batch || s.session || '').trim();
+          if (studentBatch !== batchFilter) return false;
+        }
+        if (sectionFilter !== 'All') {
+          const studentSection = (s.section || '').trim();
+          if (studentSection !== sectionFilter) return false;
+        }
+        if (!q) return true;
+        return (
+          s.full_name.toLowerCase().includes(q) ||
+          s.roll_number.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) =>
+        a.roll_number.localeCompare(b.roll_number, undefined, { numeric: true }),
+      );
+  }, [
+    campusStudents,
+    deptFilter,
+    semesterFilter,
+    shiftFilter,
+    batchFilter,
+    sectionFilter,
+    searchQuery,
+  ]);
+
+  const hasFilters =
+    deptFilter !== 'All' ||
+    semesterFilter !== 'All' ||
+    shiftFilter !== 'All' ||
+    batchFilter !== 'All' ||
+    sectionFilter !== 'All' ||
+    Boolean(searchQuery.trim());
+
+  function resetFilters() {
+    setDeptFilter('All');
+    setSemesterFilter('All');
+    setShiftFilter('All');
+    setBatchFilter('All');
+    setSectionFilter('All');
+    setSearchQuery('');
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-slate-200/80">
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-medium text-slate-500">
+            {BSPI_INSTITUTE.fullNameBn} · ক্যাম্পাস ডিরেক্টরি
+          </p>
+          <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+            শিক্ষার্থী ডিরেক্টরি
+          </h1>
+          <p className="mt-1.5 text-sm text-slate-600 max-w-2xl">
+            BSPI-এর ৬টি নির্ধারিত টেকনোলজি, সেমিস্টার, শিফট, ব্যাচ ও সেকশন অনুযায়ী রোল সিরিয়াল অনুসারে শিক্ষার্থীদের তালিকা দেখুন।
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {profile.role === 'admin' && (
+            <button
+              type="button"
+              onClick={() => onNavigate('admin-panel')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>অ্যাডমিন ম্যানেজমেন্ট</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onNavigate('teacher-directory')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <span>শিক্ষক ডিরেক্টরি</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* 6 BSPI Technologies Quick Tabs */}
+      <section aria-label="টেকনোলজি নির্বাচন" className="bg-white/95 border border-slate-200/90 rounded-2xl p-4 space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+            <Building2 className="w-4 h-4 text-blue-700 shrink-0" />
+            <span>টেকনোলজি ভিত্তিক ফিল্টার (৬টি টেকনোলজি)</span>
+          </div>
+          <span className="text-xs font-mono font-semibold text-slate-600 tabular-nums">
+            মোট {campusStudents.length} জন
+          </span>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setDeptFilter('All')}
+            className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+              deptFilter === 'All'
+                ? 'bg-blue-700 text-white border-blue-700'
+                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+            }`}
+          >
+            সকল টেকনোলজি ({campusStudents.length})
+          </button>
+          {BSPI_DEPARTMENTS.map((dept) => {
+            const count = deptCounts.get(dept) ?? 0;
+            const active = deptFilter === dept;
+            return (
+              <button
+                key={dept}
+                type="button"
+                onClick={() => setDeptFilter(dept)}
+                className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+                  active
+                    ? 'bg-blue-700 text-white border-blue-700'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50 hover:border-slate-300'
+                }`}
+              >
+                {DEPT_DISPLAY_BN[dept]} · {count}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Multi-Filter Controls & Search */}
+        <div className="pt-3 border-t border-slate-200/80 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-center">
+          <div className="relative lg:col-span-4">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="নাম বা রোল নম্বর দিয়ে খুঁজুন..."
+              className="w-full pl-8 pr-8 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                aria-label="সার্চ মুছুন"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <select
+            aria-label="সেমিস্টার ফিল্টার"
+            value={semesterFilter}
+            onChange={(e) => setSemesterFilter(e.target.value)}
+            className="lg:col-span-2 px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
+          >
+            <option value="All">সব সেমিস্টার</option>
+            {SEMESTERS.map((sem) => (
+              <option key={sem} value={sem}>
+                {SEMESTER_BN[sem]}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="শিফট ফিল্টার"
+            value={shiftFilter}
+            onChange={(e) => setShiftFilter(e.target.value)}
+            className="lg:col-span-2 px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
+          >
+            <option value="All">সব শিফট</option>
+            {SHIFTS.map((s) => (
+              <option key={s} value={s}>
+                {SHIFT_BN[s] ?? s}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="ব্যাচ ফিল্টার"
+            value={batchFilter}
+            onChange={(e) => setBatchFilter(e.target.value)}
+            className="lg:col-span-2 px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
+          >
+            <option value="All">সব ব্যাচ</option>
+            {batchOptions.map((batchVal) => (
+              <option key={batchVal} value={batchVal}>
+                ব্যাচ: {batchVal}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="সেকশন ফিল্টার"
+            value={sectionFilter}
+            onChange={(e) => setSectionFilter(e.target.value)}
+            className="lg:col-span-2 px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
+          >
+            <option value="All">সব সেকশন</option>
+            {sectionOptions.map((sec) => (
+              <option key={sec} value={sec}>
+                সেকশন: {sec}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Status & View Switch Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+            <span className="font-semibold text-slate-900 tabular-nums">
+              {filteredStudents.length} জন শিক্ষার্থী (রোল সিরিয়াল অনুযায়ী)
+            </span>
+            {profile.role === 'student' && (
+              <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                <span>ব্যক্তিগত যোগাযোগ ও রেজিস্ট্রেশন তথ্য সুরক্ষিত</span>
+              </span>
+            )}
+            {hasFilters && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>ফিল্টার রিসেট</span>
+              </button>
+            )}
+          </div>
+
+          <div
+            role="group"
+            aria-label="ভিউ মোড পরিবর্তন"
+            className="inline-flex items-center p-1 bg-slate-100 rounded-lg border border-slate-200/80"
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode('card')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                viewMode === 'card'
+                  ? 'bg-white text-slate-900 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5 text-blue-700" />
+              <span>কার্ড ভিউ</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('table')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                viewMode === 'table'
+                  ? 'bg-white text-slate-900 shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Table2 className="w-3.5 h-3.5 text-blue-700" />
+              <span>টেবিল ভিউ</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Results View */}
+      {loading && campusStudents.length === 0 ? (
+        <div className="bg-white/95 border border-slate-200/90 rounded-2xl p-12 text-center space-y-3">
+          <div className="w-8 h-8 border-2 border-blue-700 border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="text-sm font-medium text-slate-600">
+            শিক্ষার্থী ডিরেক্টরি লোড হচ্ছে...
+          </p>
+        </div>
+      ) : filteredStudents.length === 0 ? (
+        <div className="bg-white/95 border border-slate-200/90 rounded-2xl p-12 text-center space-y-2.5">
+          <Users className="w-8 h-8 text-slate-300 mx-auto" />
+          <p className="text-base font-bold text-slate-800">
+            কোনো শিক্ষার্থী খুঁজে পাওয়া যায়নি
+          </p>
+          <p className="text-xs text-slate-500 max-w-md mx-auto">
+            নির্বাচিত টেকনোলজি, সেমিস্টার, শিফট, ব্যাচ বা সার্চ কিওয়ার্ড পরিবর্তন করে আবার চেষ্টা করুন।
+          </p>
+          {hasFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>সব ফিল্টার রিসেট করুন</span>
+            </button>
+          )}
+        </div>
+      ) : viewMode === 'card' ? (
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {filteredStudents.slice(0, 240).map((student) => {
+            const batchDisplay = student.batch || student.session;
+            return (
+              <button
+                key={student.id}
+                type="button"
+                onClick={() => onSelectBioTarget({ kind: 'student', record: student })}
+                className="group text-left bg-white/95 border border-slate-200/90 hover:border-blue-300 hover:shadow-sm rounded-xl p-4 transition-all flex items-start gap-3.5 cursor-pointer"
+              >
+                <AvatarBadge
+                  name={student.full_name}
+                  photoUrl={student.photo_url}
+                  size="lg"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-mono font-bold text-blue-800 tabular-nums">
+                      রোল: {student.roll_number}
+                    </span>
+                    <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap">
+                      {SHIFT_BN[student.shift] ?? student.shift}
+                    </span>
+                  </div>
+                  <h2 className="mt-0.5 text-sm sm:text-base font-bold text-slate-900 group-hover:text-blue-800 truncate transition-colors">
+                    {student.full_name}
+                  </h2>
+                  <p className="text-xs text-slate-600 truncate mt-0.5">
+                    {student.department}
+                  </p>
+                  <div className="mt-2 pt-2 border-t border-slate-200/70 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-500 tabular-nums">
+                    <span className="font-medium text-slate-700">
+                      {SEMESTER_BN[student.semester] ?? student.semester}
+                    </span>
+                    {batchDisplay && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>ব্যাচ: {batchDisplay}</span>
+                      </>
+                    )}
+                    {student.section && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>সেকশন: {student.section}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="bg-white/95 border border-slate-200/90 rounded-2xl overflow-hidden">
+          <div className="overflow-x-auto max-h-[600px]">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200/80 bg-slate-50 text-xs font-semibold text-slate-600">
+                  <th className="py-3 px-4">রোল নম্বর</th>
+                  <th className="py-3 px-4">শিক্ষার্থীর নাম</th>
+                  <th className="py-3 px-4">টেকনোলজি</th>
+                  <th className="py-3 px-4">সেমিস্টার ও শিফট</th>
+                  <th className="py-3 px-4">ব্যাচ ও সেকশন</th>
+                  <th className="py-3 px-4 text-right">প্রোফাইল</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/80 text-sm">
+                {filteredStudents.slice(0, 240).map((student) => {
+                  const batchDisplay = student.batch || student.session;
+                  return (
+                    <tr
+                      key={student.id}
+                      onClick={() =>
+                        onSelectBioTarget({ kind: 'student', record: student })
+                      }
+                      className="hover:bg-slate-50/75 cursor-pointer"
+                    >
+                      <td className="py-2.5 px-4 font-mono text-xs font-bold text-blue-800 tabular-nums whitespace-nowrap">
+                        {student.roll_number}
+                      </td>
+                      <td className="py-2.5 px-4 font-medium text-slate-900">
+                        <div className="flex items-center gap-2.5">
+                          <AvatarBadge
+                            name={student.full_name}
+                            photoUrl={student.photo_url}
+                            size="sm"
+                          />
+                          <span className="truncate font-semibold">
+                            {student.full_name}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-4 text-xs text-slate-700">
+                        {student.department}
+                      </td>
+                      <td className="py-2.5 px-4 text-xs text-slate-600 whitespace-nowrap tabular-nums">
+                        {SEMESTER_BN[student.semester] ?? student.semester} ·{' '}
+                        {SHIFT_BN[student.shift] ?? student.shift}
+                      </td>
+                      <td className="py-2.5 px-4 text-xs text-slate-600 whitespace-nowrap tabular-nums">
+                        {batchDisplay || '—'}
+                        {student.section ? ` · সেকশন ${student.section}` : ''}
+                      </td>
+                      <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectBioTarget({ kind: 'student', record: student });
+                          }}
+                          className="text-xs font-semibold text-blue-700 hover:text-blue-800 cursor-pointer"
+                        >
+                          দেখুন
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

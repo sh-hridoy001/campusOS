@@ -212,7 +212,8 @@ export function TeacherPanel({
         return (
           s.full_name.toLowerCase().includes(q) ||
           s.roll_number.toLowerCase().includes(q) ||
-          (s.registration_number || '').toLowerCase().includes(q)
+          (s.batch || s.session || '').toLowerCase().includes(q) ||
+          (s.section || '').toLowerCase().includes(q)
         );
       })
       .sort((a, b) =>
@@ -352,11 +353,11 @@ export function TeacherPanel({
           </button>
           <button
             type="button"
-            onClick={() => onNavigate('campus-directory')}
+            onClick={() => onNavigate('student-directory')}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Users className="w-3.5 h-3.5 text-blue-700" />
-            <span>ক্যাম্পাস ডিরেক্টরি</span>
+            <span>শিক্ষার্থী ডিরেক্টরি</span>
           </button>
         </div>
       </div>
@@ -735,7 +736,7 @@ export function TeacherPanel({
                 type="text"
                 value={studentSearch}
                 onChange={(e) => setStudentSearch(e.target.value)}
-                placeholder="রোল, নাম বা রেজিস্ট্রেশন খুঁজুন..."
+                placeholder="রোল, নাম বা ব্যাচ খুঁজুন..."
                 className="w-full pl-8 pr-8 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
               />
               {studentSearch && (
@@ -782,7 +783,7 @@ export function TeacherPanel({
                 <tr className="border-b border-slate-200/80 bg-slate-50/90 text-xs font-semibold text-slate-600">
                   <th className="py-3 px-4">রোল নম্বর</th>
                   <th className="py-3 px-4">শিক্ষার্থীর নাম</th>
-                  <th className="py-3 px-4">রেজিস্ট্রেশন</th>
+                  <th className="py-3 px-4">ব্যাচ ও সেকশন</th>
                   <th className="py-3 px-4">শিফট ও সেমিস্টার</th>
                   <th className="py-3 px-4 text-right">বায়োডাটা</th>
                 </tr>
@@ -810,7 +811,8 @@ export function TeacherPanel({
                       </div>
                     </td>
                     <td className="py-2.5 px-4 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
-                      {student.registration_number || '—'}
+                      {student.batch || student.session || '—'}
+                      {student.section ? ` · সেকশন ${student.section}` : ''}
                     </td>
                     <td className="py-2.5 px-4 text-xs text-slate-600 whitespace-nowrap tabular-nums">
                       {SHIFT_BN[student.shift] ?? student.shift} ·{' '}

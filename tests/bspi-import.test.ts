@@ -76,6 +76,8 @@ test('sample student and faculty CSV templates validate cleanly with zero errors
   const studentResult = validateStudentImportRecords(studentItems, studentHeaders);
   assert.equal(studentResult.invalidRows.length, 0);
   assert.equal(studentResult.validRows.length, 4);
+  assert.equal(studentResult.validRows[0].batch, '2022-23');
+  assert.equal(studentResult.validRows[0].section, 'A');
 
   const facultyCsv = buildSampleCsv('faculty');
   const facultyMatrix = parseCsvMatrix(facultyCsv);

@@ -175,6 +175,8 @@ export interface CampusStudentRecord {
   department: BspiDepartmentName;
   shift: ShiftType;
   semester: SemesterType;
+  batch?: string;
+  section?: string;
   contact_email?: string;
   phone?: string;
   session?: string;
@@ -183,6 +185,17 @@ export interface CampusStudentRecord {
   photo_url?: string;
   created_by: string;
   created_at?: string;
+}
+
+export interface StudentPrivateInfo {
+  registration_number?: string;
+  contact_email?: string;
+  phone?: string;
+  blood_group?: string;
+  bio?: string;
+  created_by?: string;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface CampusFacultyRecord {
@@ -205,7 +218,8 @@ export interface CampusFacultyRecord {
 
 export type ActiveTab =
   | 'overview'
-  | 'campus-directory'
+  | 'student-directory'
+  | 'teacher-directory'
   | 'notices'
   | 'routines'
   | 'directory'

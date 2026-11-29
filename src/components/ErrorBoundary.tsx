@@ -16,7 +16,7 @@ export class ErrorBoundary extends React.Component<
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    let displayMessage = error.message || 'An unexpected error occurred.';
+    let displayMessage = error.message || 'একটি অপ্রত্যাশিত ত্রুটি ঘটেছে।';
     try {
       const parsed = JSON.parse(displayMessage) as {
         error?: string;
@@ -41,7 +41,7 @@ export class ErrorBoundary extends React.Component<
               <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
               <div>
                 <h1 className="text-base font-bold text-slate-900">
-                  Something went wrong
+                  কিছু একটা সমস্যা হয়েছে
                 </h1>
                 <p className="mt-1 text-sm text-slate-600 leading-relaxed">
                   {this.state.message}
@@ -54,7 +54,7 @@ export class ErrorBoundary extends React.Component<
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 text-white text-sm font-medium hover:bg-blue-800 cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />
-              Reload CampusOS
+              পুনরায় লোড করুন
             </button>
           </div>
         </div>

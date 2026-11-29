@@ -10,9 +10,11 @@ import {
   Download,
   Eye,
   FileSpreadsheet,
+  GraduationCap,
   Megaphone,
   Pencil,
   Plus,
+  RotateCcw,
   Search,
   ShieldCheck,
   Trash2,
@@ -22,7 +24,6 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { motion } from 'motion/react';
 import {
   addDoc,
   collection,
@@ -48,6 +49,11 @@ import {
   type ValidatedStudentImportRow,
 } from '../lib/bspiImport';
 import { compressProfileImage } from '../lib/imageUtils';
+import {
+  deleteStudentDirectoryRecord,
+  fetchStudentPrivateInfo,
+  upsertStudentDirectoryRecord,
+} from '../lib/studentDirectory';
 import { BSPI_INSTITUTE } from '../data/bspi';
 import {
   BLOOD_GROUPS,
@@ -85,7 +91,7 @@ interface AdminPanelProps {
   onSelectBioTarget?: (target: SelectedBioTarget) => void;
 }
 
-type AdminSubTab = 'observation' | 'import' | 'records' | 'roles';
+type AdminSubTab = 'overview' | 'students' | 'faculty' | 'roles' | 'import';
 
 const SEMESTER_BN: Record<SemesterType, string> = {
   '1st Semester': '১ম সেমিস্টার',
@@ -122,24 +128,24 @@ export function AdminPanel({
   onSelectBioTarget,
 }: AdminPanelProps) {
   const { showToast } = useToast();
-  const [subTab, setSubTab] = useState<AdminSubTab>('observation');
+  const [subTab, setSubTab] = useState<AdminSubTab>('overview');
   const [panelError, setPanelError] = useState<string | null>(null);
 
-  // Bulk Data Import Center state
-  const [importKind, setImportKind] = useState<ImportEntityKind>('students');
-  const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
-  const [parsingFile, setParsingFile] = useState(false);
-  const [importingBatch, setImportingBatch] = useState(false);
-  const [studentPreview, setStudentPreview] =
-    useState<ParsedImportResult<ValidatedStudentImportRow> | null>(null);
-  const [facultyPreview, setFacultyPreview] =
-    useState<ParsedImportResult<ValidatedFacultyImportRow> | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  // Student Directory Control & Filters
+  const [studentSearch, setStudentSearch] = useState('');
+  const [studentDeptFilter, setStudentDeptFilter] = useState<string>('All');
+  const [studentShiftFilter, setStudentShiftFilter] = useState<string>('All');
+  const [studentSemesterFilter, setStudentSemesterFilter] =
+    useState<string>('All');
+  const [showStudentForm, setShowStudentForm] = useState(false);
 
-  // Manual Records Management state
-  const [recordScope, setRecordScope] = useState<ImportEntityKind>('students');
-  const [recordSearch, setRecordSearch] = useState('');
-  const [recordDeptFilter, setRecordDeptFilter] = useState<string>('All');
+  // Faculty Directory Control & Filters
+  const [facultySearch, setFacultySearch] = useState('');
+  const [facultyDeptFilter, setFacultyDeptFilter] = useState<string>('All');
+  const [facultyShiftFilter, setFacultyShiftFilter] = useState<string>('All');
+  const [showFacultyForm, setShowFacultyForm] = useState(false);
+
+  // Shared Record Mutation state
   const [savingRecord, setSavingRecord] = useState(false);
   const [uploadingRecordPhoto, setUploadingRecordPhoto] = useState(false);
   const [deletingRecordId, setDeletingRecordId] = useState<string | null>(null);
@@ -155,9 +161,12 @@ export function AdminPanel({
   const [stEmail, setStEmail] = useState('');
   const [stPhone, setStPhone] = useState('');
   const [stSession, setStSession] = useState('');
+  const [stBatch, setStBatch] = useState('');
+  const [stSection, setStSection] = useState('');
   const [stBloodGroup, setStBloodGroup] = useState('');
   const [stBio, setStBio] = useState('');
   const [stPhotoUrl, setStPhotoUrl] = useState('');
+  const activeEditStudentRef = useRef<string | null>(null);
 
   // Faculty form state
   const [editingFacultyId, setEditingFacultyId] = useState<string | null>(null);
@@ -182,7 +191,18 @@ export function AdminPanel({
     Record<string, UserRole>
   >({});
 
-  // Campus Observation aggregates
+  // Bulk Data Import Center state
+  const [importKind, setImportKind] = useState<ImportEntityKind>('students');
+  const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
+  const [parsingFile, setParsingFile] = useState(false);
+  const [importingBatch, setImportingBatch] = useState(false);
+  const [studentPreview, setStudentPreview] =
+    useState<ParsedImportResult<ValidatedStudentImportRow> | null>(null);
+  const [facultyPreview, setFacultyPreview] =
+    useState<ParsedImportResult<ValidatedFacultyImportRow> | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Command Overview aggregates
   const observationStats = useMemo(() => {
     const deptCounts = new Map<
       BspiDepartmentName,
@@ -207,9 +227,11 @@ export function AdminPanel({
       }
     }
 
+    let guestFaculty = 0;
     for (const f of campusFaculty) {
       const entry = deptCounts.get(f.department);
       if (entry) entry.faculty += 1;
+      if (f.is_guest_teacher || f.shift === 'Both Shifts') guestFaculty += 1;
     }
 
     for (const r of routines) {
@@ -233,37 +255,61 @@ export function AdminPanel({
       deptCounts,
       firstShift,
       secondShift,
+      guestFaculty,
       semesterCounts,
       urgentNotices,
       roleCounts,
     };
   }, [campusStudents, campusFaculty, routines, notices, directoryProfiles]);
 
-  // Filtered records for manual management
+  // Filtered Students
   const filteredStudentRecords = useMemo(() => {
-    const q = recordSearch.trim().toLowerCase();
+    const q = studentSearch.trim().toLowerCase();
     return campusStudents
       .filter((s) => {
-        if (recordDeptFilter !== 'All' && s.department !== recordDeptFilter) {
+        if (studentDeptFilter !== 'All' && s.department !== studentDeptFilter) {
+          return false;
+        }
+        if (studentShiftFilter !== 'All' && s.shift !== studentShiftFilter) {
+          return false;
+        }
+        if (
+          studentSemesterFilter !== 'All' &&
+          s.semester !== studentSemesterFilter
+        ) {
           return false;
         }
         if (!q) return true;
         return (
           s.full_name.toLowerCase().includes(q) ||
           s.roll_number.toLowerCase().includes(q) ||
-          (s.registration_number || '').toLowerCase().includes(q)
+          (s.batch || '').toLowerCase().includes(q) ||
+          (s.section || '').toLowerCase().includes(q) ||
+          (s.registration_number || '').toLowerCase().includes(q) ||
+          (s.phone || '').toLowerCase().includes(q) ||
+          (s.contact_email || '').toLowerCase().includes(q)
         );
       })
       .sort((a, b) =>
         a.roll_number.localeCompare(b.roll_number, undefined, { numeric: true }),
       );
-  }, [campusStudents, recordSearch, recordDeptFilter]);
+  }, [
+    campusStudents,
+    studentSearch,
+    studentDeptFilter,
+    studentShiftFilter,
+    studentSemesterFilter,
+  ]);
 
+  // Filtered Faculty
   const filteredFacultyRecords = useMemo(() => {
-    const q = recordSearch.trim().toLowerCase();
+    const q = facultySearch.trim().toLowerCase();
     return campusFaculty
       .filter((f) => {
-        if (recordDeptFilter !== 'All' && f.department !== recordDeptFilter) {
+        if (facultyDeptFilter !== 'All' && f.department !== facultyDeptFilter) {
+          return false;
+        }
+        if (facultyShiftFilter !== 'All' && f.shift !== facultyShiftFilter) {
           return false;
         }
         if (!q) return true;
@@ -276,7 +322,7 @@ export function AdminPanel({
         );
       })
       .sort((a, b) => a.full_name.localeCompare(b.full_name));
-  }, [campusFaculty, recordSearch, recordDeptFilter]);
+  }, [campusFaculty, facultySearch, facultyDeptFilter, facultyShiftFilter]);
 
   const pendingFacultyApprovals = useMemo(() => {
     const profileMap = new Map(directoryProfiles.map((p) => [p.uid, p]));
@@ -305,6 +351,407 @@ export function AdminPanel({
         return a.full_name.localeCompare(b.full_name);
       });
   }, [directoryProfiles, roleSearch]);
+
+  function resetStudentForm() {
+    activeEditStudentRef.current = null;
+    setEditingStudentId(null);
+    setStName('');
+    setStRoll('');
+    setStReg('');
+    setStDept(
+      studentDeptFilter !== 'All'
+        ? (studentDeptFilter as BspiDepartmentName)
+        : BSPI_DEPARTMENTS[0],
+    );
+    setStShift(
+      studentShiftFilter !== 'All'
+        ? (studentShiftFilter as ShiftType)
+        : '1st Shift',
+    );
+    setStSemester(
+      studentSemesterFilter !== 'All'
+        ? (studentSemesterFilter as SemesterType)
+        : '1st Semester',
+    );
+    setStEmail('');
+    setStPhone('');
+    setStSession('');
+    setStBatch('');
+    setStSection('');
+    setStBloodGroup('');
+    setStBio('');
+    setStPhotoUrl('');
+  }
+
+  function resetFacultyForm() {
+    setEditingFacultyId(null);
+    setFacName('');
+    setFacDesignation('Instructor');
+    setFacDept(
+      facultyDeptFilter !== 'All'
+        ? (facultyDeptFilter as BspiDepartmentName)
+        : BSPI_DEPARTMENTS[0],
+    );
+    setFacShift(
+      facultyShiftFilter !== 'All'
+        ? (facultyShiftFilter as FacultyShiftType)
+        : '1st Shift',
+    );
+    setFacIsGuest(false);
+    setFacPhone('');
+    setFacEmail('');
+    setFacQualification('');
+    setFacSubjects('');
+    setFacBio('');
+    setFacPhotoUrl('');
+  }
+
+  function openNewStudentFlow() {
+    setSubTab('students');
+    resetStudentForm();
+    setShowStudentForm(true);
+    setPanelError(null);
+  }
+
+  function openNewFacultyFlow() {
+    setSubTab('faculty');
+    resetFacultyForm();
+    setShowFacultyForm(true);
+    setPanelError(null);
+  }
+
+  function startEditStudent(s: CampusStudentRecord) {
+    activeEditStudentRef.current = s.id;
+    setSubTab('students');
+    setShowStudentForm(true);
+    setEditingStudentId(s.id);
+    setStName(s.full_name);
+    setStRoll(s.roll_number);
+    setStReg(s.registration_number || '');
+    setStDept(s.department);
+    setStShift(s.shift);
+    setStSemester(s.semester);
+    setStEmail(s.contact_email || '');
+    setStPhone(s.phone || '');
+    setStSession(s.session || '');
+    setStBatch(s.batch || '');
+    setStSection(s.section || '');
+    setStBloodGroup(s.blood_group || '');
+    setStBio(s.bio || '');
+    setStPhotoUrl(s.photo_url || '');
+
+    void fetchStudentPrivateInfo(s.id)
+      .then((priv) => {
+        if (!priv || activeEditStudentRef.current !== s.id) return;
+        if (priv.registration_number !== undefined) {
+          setStReg(priv.registration_number);
+        }
+        if (priv.contact_email !== undefined) {
+          setStEmail(priv.contact_email);
+        }
+        if (priv.phone !== undefined) {
+          setStPhone(priv.phone);
+        }
+        if (priv.blood_group !== undefined) {
+          setStBloodGroup(priv.blood_group);
+        }
+        if (priv.bio !== undefined) {
+          setStBio(priv.bio);
+        }
+      })
+      .catch(() => undefined);
+  }
+
+  function startEditFaculty(f: CampusFacultyRecord) {
+    setSubTab('faculty');
+    setShowFacultyForm(true);
+    setEditingFacultyId(f.id);
+    setFacName(f.full_name);
+    setFacDesignation(f.designation);
+    setFacDept(f.department);
+    setFacShift(f.shift);
+    setFacIsGuest(Boolean(f.is_guest_teacher));
+    setFacPhone(f.contact_phone || '');
+    setFacEmail(f.contact_email || '');
+    setFacQualification(f.qualification || '');
+    setFacSubjects(f.subjects || '');
+    setFacBio(f.bio || '');
+    setFacPhotoUrl(f.photo_url || '');
+  }
+
+  async function handleRecordPhotoPick(
+    e: React.ChangeEvent<HTMLInputElement>,
+    kind: ImportEntityKind,
+  ) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingRecordPhoto(true);
+    setPanelError(null);
+    try {
+      const compressed = await compressProfileImage(file);
+      if (kind === 'students') {
+        setStPhotoUrl(compressed);
+      } else {
+        setFacPhotoUrl(compressed);
+      }
+    } catch (err) {
+      setPanelError(err instanceof Error ? err.message : 'ছবি প্রসেস করা যায়নি।');
+    } finally {
+      setUploadingRecordPhoto(false);
+      e.target.value = '';
+    }
+  }
+
+  async function handleSaveStudent(e: React.FormEvent) {
+    e.preventDefault();
+    const cleanName = stName.trim().slice(0, 120);
+    const cleanRoll = stRoll.trim().slice(0, 40);
+    const cleanReg = stReg.trim().slice(0, 40);
+    if (!cleanName || !cleanRoll) return;
+
+    setSavingRecord(true);
+    setPanelError(null);
+    try {
+      await upsertStudentDirectoryRecord({
+        studentId: editingStudentId ?? undefined,
+        actorUid: profile.uid,
+        publicData: {
+          full_name: cleanName,
+          roll_number: cleanRoll,
+          department: stDept,
+          shift: stShift,
+          semester: stSemester,
+          batch: stBatch,
+          section: stSection,
+          session: stSession,
+          photo_url: stPhotoUrl,
+        },
+        privateData: {
+          registration_number: cleanReg,
+          contact_email: stEmail,
+          phone: stPhone,
+          blood_group: stBloodGroup,
+          bio: stBio,
+        },
+      });
+      showToast({
+        type: 'success',
+        title: editingStudentId
+          ? 'শিক্ষার্থীর তথ্য আপডেট হয়েছে'
+          : 'নতুন শিক্ষার্থী যুক্ত হয়েছে',
+        description: `${cleanName} · রোল ${cleanRoll}`,
+      });
+      resetStudentForm();
+      setShowStudentForm(false);
+    } catch (err) {
+      const msg = formatFirebaseError(err);
+      setPanelError(msg);
+      showToast({ type: 'error', title: 'সংরক্ষণ ব্যর্থ হয়েছে', description: msg });
+    } finally {
+      setSavingRecord(false);
+    }
+  }
+
+  async function handleSaveFaculty(e: React.FormEvent) {
+    e.preventDefault();
+    const cleanName = facName.trim().slice(0, 120);
+    const cleanDesignation = facDesignation.trim().slice(0, 80);
+    const cleanPhone = facPhone.trim().slice(0, 40);
+    const cleanEmail = facEmail.trim().slice(0, 160);
+    if (!cleanName || !cleanDesignation) return;
+
+    const payload = {
+      full_name: cleanName,
+      designation: cleanDesignation,
+      department: facDept,
+      shift: facShift,
+      is_guest_teacher: facIsGuest || facShift === 'Both Shifts',
+      contact_phone: cleanPhone,
+      contact_email: cleanEmail,
+      qualification: facQualification.trim().slice(0, 160),
+      subjects: facSubjects.trim().slice(0, 240),
+      bio: facBio.trim().slice(0, 500),
+      photo_url: facPhotoUrl,
+    };
+
+    setSavingRecord(true);
+    setPanelError(null);
+    try {
+      if (editingFacultyId) {
+        const path = `campus_faculty/${editingFacultyId}`;
+        try {
+          await updateDoc(doc(db, 'campus_faculty', editingFacultyId), {
+            ...payload,
+            verification_status: 'verified',
+          });
+        } catch (firestoreErr) {
+          handleFirestoreError(firestoreErr, OperationType.UPDATE, path);
+        }
+        showToast({
+          type: 'success',
+          title: 'শিক্ষকের তথ্য আপডেট হয়েছে',
+          description: `${cleanName} · ${cleanDesignation}`,
+        });
+      } else {
+        try {
+          await addDoc(collection(db, 'campus_faculty'), {
+            ...payload,
+            verification_status: 'verified',
+            created_by: profile.uid,
+            created_at: serverTimestamp(),
+          });
+        } catch (firestoreErr) {
+          handleFirestoreError(
+            firestoreErr,
+            OperationType.CREATE,
+            'campus_faculty',
+          );
+        }
+        showToast({
+          type: 'success',
+          title: 'নতুন শিক্ষক যুক্ত হয়েছে',
+          description: `${cleanName} · ${cleanDesignation}`,
+        });
+      }
+      resetFacultyForm();
+      setShowFacultyForm(false);
+    } catch (err) {
+      const msg = formatFirebaseError(err);
+      setPanelError(msg);
+      showToast({ type: 'error', title: 'সংরক্ষণ ব্যর্থ হয়েছে', description: msg });
+    } finally {
+      setSavingRecord(false);
+    }
+  }
+
+  async function handleDeleteRecord(
+    kind: ImportEntityKind,
+    id: string,
+    label: string,
+  ) {
+    const colName = kind === 'students' ? 'campus_students' : 'campus_faculty';
+    setDeletingRecordId(id);
+    setPanelError(null);
+    try {
+      if (kind === 'students') {
+        await deleteStudentDirectoryRecord(id);
+      } else {
+        try {
+          await deleteDoc(doc(db, colName, id));
+        } catch (firestoreErr) {
+          handleFirestoreError(
+            firestoreErr,
+            OperationType.DELETE,
+            `${colName}/${id}`,
+          );
+        }
+      }
+      if (kind === 'students' && editingStudentId === id) {
+        resetStudentForm();
+        setShowStudentForm(false);
+      }
+      if (kind === 'faculty' && editingFacultyId === id) {
+        resetFacultyForm();
+        setShowFacultyForm(false);
+      }
+      showToast({
+        type: 'info',
+        title: 'তথ্য মুছে ফেলা হয়েছে',
+        description: label,
+      });
+    } catch (err) {
+      const msg = formatFirebaseError(err);
+      setPanelError(msg);
+      showToast({ type: 'error', title: 'মুছতে ব্যর্থ হয়েছে', description: msg });
+    } finally {
+      setDeletingRecordId(null);
+    }
+  }
+
+  async function handleAssignRole(
+    target: { uid?: string; email?: string; label?: string },
+    role: UserRole,
+  ) {
+    const actionKey = target.uid || target.email || 'manual';
+    setUpdatingRoleFor(actionKey);
+    setPanelError(null);
+    try {
+      const res = await assignUserRole(accessToken, {
+        uid: target.uid,
+        email: target.email,
+        role,
+      });
+      showToast({
+        type: 'success',
+        title: 'ইউজারের রোল আপডেট হয়েছে',
+        description: `${res.email || res.uid} → ${ROLE_BN[res.role]}। নতুন রোল কার্যকর হতে ওই ইউজারকে রিলোড বা পুনরায় সাইন-ইন করতে হবে।`,
+      });
+      if (!target.uid) {
+        setRoleTargetInput('');
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'রোল পরিবর্তন করা যায়নি।';
+      setPanelError(msg);
+      showToast({
+        type: 'error',
+        title: 'রোল পরিবর্তন ব্যর্থ',
+        description: msg,
+      });
+    } finally {
+      setUpdatingRoleFor(null);
+    }
+  }
+
+  async function handleManualRoleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const cleaned = roleTargetInput.trim();
+    if (!cleaned) return;
+    if (cleaned.includes('@')) {
+      await handleAssignRole({ email: cleaned }, roleTargetValue);
+    } else {
+      await handleAssignRole({ uid: cleaned }, roleTargetValue);
+    }
+  }
+
+  async function handleApprovePendingTeacher(faculty: CampusFacultyRecord) {
+    setUpdatingRoleFor(faculty.id);
+    setPanelError(null);
+    try {
+      await assignUserRole(accessToken, {
+        uid: faculty.id,
+        email: faculty.contact_email || undefined,
+        role: 'teacher',
+      });
+      try {
+        await updateDoc(doc(db, 'campus_faculty', faculty.id), {
+          verification_status: 'verified',
+        });
+      } catch (firestoreErr) {
+        handleFirestoreError(
+          firestoreErr,
+          OperationType.UPDATE,
+          `campus_faculty/${faculty.id}`,
+        );
+      }
+      showToast({
+        type: 'success',
+        title: 'শিক্ষক হিসেবে অনুমোদিত হয়েছে',
+        description: `${faculty.full_name} এখন শিক্ষক প্যানেল ব্যবহার করতে পারবেন।`,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'অনুমোদন সম্পন্ন করা যায়নি।';
+      setPanelError(msg);
+      showToast({
+        type: 'error',
+        title: 'অনুমোদন ব্যর্থ হয়েছে',
+        description: msg,
+      });
+    } finally {
+      setUpdatingRoleFor(null);
+    }
+  }
 
   function clearImportState() {
     setSelectedFileName(null);
@@ -394,7 +841,7 @@ export function AdminPanel({
       importKind === 'students' ? 'campus_students' : 'campus_faculty';
 
     try {
-      const CHUNK_SIZE = 400;
+      const CHUNK_SIZE = 200;
       for (let i = 0; i < validRows.length; i += CHUNK_SIZE) {
         const chunk = validRows.slice(i, i + CHUNK_SIZE);
         const batch = writeBatch(db);
@@ -405,13 +852,22 @@ export function AdminPanel({
             batch.set(ref, {
               full_name: studentRow.full_name,
               roll_number: studentRow.roll_number,
-              registration_number: studentRow.registration_number,
               department: studentRow.department,
               shift: studentRow.shift,
               semester: studentRow.semester,
+              batch: studentRow.batch,
+              section: studentRow.section,
               created_by: profile.uid,
               created_at: serverTimestamp(),
             });
+            if (studentRow.registration_number) {
+              const privateRef = doc(db, 'campus_students', ref.id, 'private', 'info');
+              batch.set(privateRef, {
+                registration_number: studentRow.registration_number,
+                created_by: profile.uid,
+                created_at: serverTimestamp(),
+              });
+            }
           } else {
             const facultyRow = row as ValidatedFacultyImportRow;
             batch.set(ref, {
@@ -462,396 +918,200 @@ export function AdminPanel({
     }
   }
 
-  function resetStudentForm() {
-    setEditingStudentId(null);
-    setStName('');
-    setStRoll('');
-    setStReg('');
-    setStDept(BSPI_DEPARTMENTS[0]);
-    setStShift('1st Shift');
-    setStSemester('1st Semester');
-    setStEmail('');
-    setStPhone('');
-    setStSession('');
-    setStBloodGroup('');
-    setStBio('');
-    setStPhotoUrl('');
-  }
-
-  function resetFacultyForm() {
-    setEditingFacultyId(null);
-    setFacName('');
-    setFacDesignation('Instructor');
-    setFacDept(BSPI_DEPARTMENTS[0]);
-    setFacShift('1st Shift');
-    setFacIsGuest(false);
-    setFacPhone('');
-    setFacEmail('');
-    setFacQualification('');
-    setFacSubjects('');
-    setFacBio('');
-    setFacPhotoUrl('');
-  }
-
-  function startEditStudent(s: CampusStudentRecord) {
-    setRecordScope('students');
-    setEditingStudentId(s.id);
-    setStName(s.full_name);
-    setStRoll(s.roll_number);
-    setStReg(s.registration_number || '');
-    setStDept(s.department);
-    setStShift(s.shift);
-    setStSemester(s.semester);
-    setStEmail(s.contact_email || '');
-    setStPhone(s.phone || '');
-    setStSession(s.session || '');
-    setStBloodGroup(s.blood_group || '');
-    setStBio(s.bio || '');
-    setStPhotoUrl(s.photo_url || '');
-  }
-
-  function startEditFaculty(f: CampusFacultyRecord) {
-    setRecordScope('faculty');
-    setEditingFacultyId(f.id);
-    setFacName(f.full_name);
-    setFacDesignation(f.designation);
-    setFacDept(f.department);
-    setFacShift(f.shift);
-    setFacIsGuest(Boolean(f.is_guest_teacher));
-    setFacPhone(f.contact_phone || '');
-    setFacEmail(f.contact_email || '');
-    setFacQualification(f.qualification || '');
-    setFacSubjects(f.subjects || '');
-    setFacBio(f.bio || '');
-    setFacPhotoUrl(f.photo_url || '');
-  }
-
-  async function handleRecordPhotoPick(
-    e: React.ChangeEvent<HTMLInputElement>,
-    kind: ImportEntityKind,
-  ) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploadingRecordPhoto(true);
-    setPanelError(null);
-    try {
-      const compressed = await compressProfileImage(file);
-      if (kind === 'students') {
-        setStPhotoUrl(compressed);
-      } else {
-        setFacPhotoUrl(compressed);
-      }
-    } catch (err) {
-      setPanelError(err instanceof Error ? err.message : 'ছবি প্রসেস করা যায়নি।');
-    } finally {
-      setUploadingRecordPhoto(false);
-      e.target.value = '';
-    }
-  }
-
-  async function handleSaveStudent(e: React.FormEvent) {
-    e.preventDefault();
-    const cleanName = stName.trim().slice(0, 120);
-    const cleanRoll = stRoll.trim().slice(0, 40);
-    const cleanReg = stReg.trim().slice(0, 40);
-    if (!cleanName || !cleanRoll) return;
-
-    const payload = {
-      full_name: cleanName,
-      roll_number: cleanRoll,
-      registration_number: cleanReg,
-      department: stDept,
-      shift: stShift,
-      semester: stSemester,
-      contact_email: stEmail.trim().slice(0, 160),
-      phone: stPhone.trim().slice(0, 40),
-      session: stSession.trim().slice(0, 30),
-      blood_group: stBloodGroup.trim().slice(0, 10),
-      bio: stBio.trim().slice(0, 500),
-      photo_url: stPhotoUrl,
-    };
-
-    setSavingRecord(true);
-    setPanelError(null);
-    try {
-      if (editingStudentId) {
-        const path = `campus_students/${editingStudentId}`;
-        try {
-          await updateDoc(doc(db, 'campus_students', editingStudentId), payload);
-        } catch (firestoreErr) {
-          handleFirestoreError(firestoreErr, OperationType.UPDATE, path);
-        }
-        showToast({
-          type: 'success',
-          title: 'শিক্ষার্থীর তথ্য আপডেট হয়েছে',
-          description: `${cleanName} · রোল ${cleanRoll}`,
-        });
-      } else {
-        try {
-          await addDoc(collection(db, 'campus_students'), {
-            ...payload,
-            created_by: profile.uid,
-            created_at: serverTimestamp(),
-          });
-        } catch (firestoreErr) {
-          handleFirestoreError(
-            firestoreErr,
-            OperationType.CREATE,
-            'campus_students',
-          );
-        }
-        showToast({
-          type: 'success',
-          title: 'নতুন শিক্ষার্থী যুক্ত হয়েছে',
-          description: `${cleanName} · রোল ${cleanRoll}`,
-        });
-      }
-      resetStudentForm();
-    } catch (err) {
-      const msg = formatFirebaseError(err);
-      setPanelError(msg);
-      showToast({ type: 'error', title: 'সংরক্ষণ ব্যর্থ হয়েছে', description: msg });
-    } finally {
-      setSavingRecord(false);
-    }
-  }
-
-  async function handleSaveFaculty(e: React.FormEvent) {
-    e.preventDefault();
-    const cleanName = facName.trim().slice(0, 120);
-    const cleanDesignation = facDesignation.trim().slice(0, 80);
-    const cleanPhone = facPhone.trim().slice(0, 40);
-    const cleanEmail = facEmail.trim().slice(0, 160);
-    if (!cleanName || !cleanDesignation) return;
-
-    const payload = {
-      full_name: cleanName,
-      designation: cleanDesignation,
-      department: facDept,
-      shift: facShift,
-      is_guest_teacher: facIsGuest || facShift === 'Both Shifts',
-      contact_phone: cleanPhone,
-      contact_email: cleanEmail,
-      qualification: facQualification.trim().slice(0, 160),
-      subjects: facSubjects.trim().slice(0, 240),
-      bio: facBio.trim().slice(0, 500),
-      photo_url: facPhotoUrl,
-    };
-
-    setSavingRecord(true);
-    setPanelError(null);
-    try {
-      if (editingFacultyId) {
-        const path = `campus_faculty/${editingFacultyId}`;
-        try {
-          await updateDoc(doc(db, 'campus_faculty', editingFacultyId), {
-            ...payload,
-            verification_status: 'verified',
-          });
-        } catch (firestoreErr) {
-          handleFirestoreError(firestoreErr, OperationType.UPDATE, path);
-        }
-        showToast({
-          type: 'success',
-          title: 'শিক্ষকের তথ্য আপডেট হয়েছে',
-          description: `${cleanName} · ${cleanDesignation}`,
-        });
-      } else {
-        try {
-          await addDoc(collection(db, 'campus_faculty'), {
-            ...payload,
-            verification_status: 'verified',
-            created_by: profile.uid,
-            created_at: serverTimestamp(),
-          });
-        } catch (firestoreErr) {
-          handleFirestoreError(
-            firestoreErr,
-            OperationType.CREATE,
-            'campus_faculty',
-          );
-        }
-        showToast({
-          type: 'success',
-          title: 'নতুন শিক্ষক যুক্ত হয়েছে',
-          description: `${cleanName} · ${cleanDesignation}`,
-        });
-      }
-      resetFacultyForm();
-    } catch (err) {
-      const msg = formatFirebaseError(err);
-      setPanelError(msg);
-      showToast({ type: 'error', title: 'সংরক্ষণ ব্যর্থ হয়েছে', description: msg });
-    } finally {
-      setSavingRecord(false);
-    }
-  }
-
-  async function handleDeleteRecord(kind: ImportEntityKind, id: string, label: string) {
-    const colName = kind === 'students' ? 'campus_students' : 'campus_faculty';
-    setDeletingRecordId(id);
-    setPanelError(null);
-    try {
-      try {
-        await deleteDoc(doc(db, colName, id));
-      } catch (firestoreErr) {
-        handleFirestoreError(
-          firestoreErr,
-          OperationType.DELETE,
-          `${colName}/${id}`,
-        );
-      }
-      if (kind === 'students' && editingStudentId === id) resetStudentForm();
-      if (kind === 'faculty' && editingFacultyId === id) resetFacultyForm();
-      showToast({
-        type: 'info',
-        title: 'তথ্য মুছে ফেলা হয়েছে',
-        description: label,
-      });
-    } catch (err) {
-      const msg = formatFirebaseError(err);
-      setPanelError(msg);
-      showToast({ type: 'error', title: 'মুছতে ব্যর্থ হয়েছে', description: msg });
-    } finally {
-      setDeletingRecordId(null);
-    }
-  }
-
-  async function handleAssignRole(
-    target: { uid?: string; email?: string; label?: string },
-    role: UserRole,
-  ) {
-    const actionKey = target.uid || target.email || 'manual';
-    setUpdatingRoleFor(actionKey);
-    setPanelError(null);
-    try {
-      const res = await assignUserRole(accessToken, {
-        uid: target.uid,
-        email: target.email,
-        role,
-      });
-      showToast({
-        type: 'success',
-        title: 'ইউজারের রোল আপডেট হয়েছে',
-        description: `${res.email || res.uid} → ${ROLE_BN[res.role]}। নতুন রোল কার্যকর হতে ওই ইউজারকে রিলোড বা পুনরায় সাইন-ইন করতে হবে।`,
-      });
-      if (!target.uid) {
-        setRoleTargetInput('');
-      }
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'রোল পরিবর্তন করা যায়নি।';
-      setPanelError(msg);
-      showToast({
-        type: 'error',
-        title: 'রোল পরিবর্তন ব্যর্থ',
-        description: msg,
-      });
-    } finally {
-      setUpdatingRoleFor(null);
-    }
-  }
-
-  async function handleManualRoleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    const cleaned = roleTargetInput.trim();
-    if (!cleaned) return;
-    if (cleaned.includes('@')) {
-      await handleAssignRole({ email: cleaned }, roleTargetValue);
-    } else {
-      await handleAssignRole({ uid: cleaned }, roleTargetValue);
-    }
-  }
-
-  async function handleApprovePendingTeacher(faculty: CampusFacultyRecord) {
-    setUpdatingRoleFor(faculty.id);
-    setPanelError(null);
-    try {
-      await assignUserRole(
-        accessToken,
-        {
-          uid: faculty.id,
-          email: faculty.contact_email || undefined,
-          role: 'teacher',
-        },
-      );
-      try {
-        await updateDoc(doc(db, 'campus_faculty', faculty.id), {
-          verification_status: 'verified',
-        });
-      } catch (firestoreErr) {
-        handleFirestoreError(
-          firestoreErr,
-          OperationType.UPDATE,
-          `campus_faculty/${faculty.id}`,
-        );
-      }
-      showToast({
-        type: 'success',
-        title: 'শিক্ষক হিসেবে অনুমোদিত হয়েছে',
-        description: `${faculty.full_name} এখন শিক্ষক প্যানেল ব্যবহার করতে পারবেন।`,
-      });
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'অনুমোদন সম্পন্ন করা যায়নি।';
-      setPanelError(msg);
-      showToast({
-        type: 'error',
-        title: 'অনুমোদন ব্যর্থ হয়েছে',
-        description: msg,
-      });
-    } finally {
-      setUpdatingRoleFor(null);
-    }
-  }
-
   const activePreview =
     importKind === 'students' ? studentPreview : facultyPreview;
 
+  const hasStudentFilters =
+    studentSearch.trim() !== '' ||
+    studentDeptFilter !== 'All' ||
+    studentShiftFilter !== 'All' ||
+    studentSemesterFilter !== 'All';
+
+  const hasFacultyFilters =
+    facultySearch.trim() !== '' ||
+    facultyDeptFilter !== 'All' ||
+    facultyShiftFilter !== 'All';
+
+  const customDesignationNeeded =
+    facDesignation.trim() !== '' &&
+    !(TEACHER_DESIGNATIONS as readonly string[]).includes(facDesignation);
+
   return (
-    <div className="space-y-8">
-      {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-6 border-b border-slate-200/80">
+    <div className="space-y-6">
+      {/* Top Command Overview Header */}
+      <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-4 pb-5 border-b border-slate-200/80">
         <div className="min-w-0 flex-1">
           <p className="text-xs font-medium text-slate-500">
-            অ্যাডমিন ও ম্যানেজমেন্ট প্যানেল · {BSPI_INSTITUTE.fullNameBn}
+            অ্যাডমিন কন্ট্রোল সেন্টার · {BSPI_INSTITUTE.fullNameBn}
           </p>
           <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-            ক্যাম্পাস কন্ট্রোল ও ডাটা ম্যানেজমেন্ট
+            ক্যাম্পাস কন্ট্রোল ড্যাশবোর্ড
           </h1>
-          <p className="mt-1.5 text-sm text-slate-600 max-w-2xl">
-            পুরো ক্যাম্পাস অবজারভেশন, CSV/Excel/JSON বাল্ক ডাটা ইম্পোর্ট, নোটিশ ও রুটিন নিয়ন্ত্রণ এবং নিরাপদ Firebase রোল ম্যানেজমেন্ট।
+          <p className="mt-1 text-sm text-slate-600 max-w-2xl">
+            শিক্ষার্থী ও শিক্ষকদের পূর্ণ ডাটাবেজ, নিরাপদ ইউজার রোল কন্ট্রোল, নোটিশ-রুটিন এবং বাল্ক ইম্পোর্ট পরিচালনা করুন।
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
+            onClick={openNewStudentFlow}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>+ নতুন শিক্ষার্থী</span>
+          </button>
+          <button
+            type="button"
+            onClick={openNewFacultyFlow}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5 text-blue-700" />
+            <span>+ নতুন শিক্ষক</span>
+          </button>
+          <button
+            type="button"
             onClick={() => onNavigate('notices')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Megaphone className="w-3.5 h-3.5 text-blue-700" />
-            <span>নোটিশ ম্যানেজমেন্ট</span>
+            <span>+ নতুন নোটিশ</span>
           </button>
           <button
             type="button"
             onClick={() => onNavigate('routines')}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <CalendarDays className="w-3.5 h-3.5 text-blue-700" />
-            <span>রুটিন ম্যানেজমেন্ট</span>
+            <span>রুটিন</span>
           </button>
         </div>
       </div>
 
-      {/* Sub-navigation */}
+      {/* 4 Clean Command KPI Cards */}
+      <section
+        aria-label="ক্যাম্পাস সারসংক্ষেপ"
+        className="grid grid-cols-2 lg:grid-cols-4 gap-4"
+      >
+        <button
+          type="button"
+          onClick={() => setSubTab('students')}
+          className="text-left bg-white/95 border border-slate-200/90 hover:border-blue-300 rounded-xl p-4 sm:p-5 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-slate-500">মোট শিক্ষার্থী</p>
+            <Users className="w-4 h-4 text-blue-700 shrink-0" />
+          </div>
+          <p className="mt-2 text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">
+            {campusStudents.length}
+          </p>
+          <p className="mt-1 text-xs text-slate-500 tabular-nums">
+            ১ম শিফট {observationStats.firstShift} · ২য় শিফট{' '}
+            {observationStats.secondShift}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSubTab('faculty')}
+          className="text-left bg-white/95 border border-slate-200/90 hover:border-blue-300 rounded-xl p-4 sm:p-5 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-slate-500">মোট শিক্ষক</p>
+            <GraduationCap className="w-4 h-4 text-blue-700 shrink-0" />
+          </div>
+          <p className="mt-2 text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">
+            {campusFaculty.length}
+          </p>
+          <p className="mt-1 text-xs text-slate-500 tabular-nums">
+            অতিথি/উভয় শিফট {observationStats.guestFaculty} জন
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSubTab('overview')}
+          className="text-left bg-white/95 border border-slate-200/90 hover:border-blue-300 rounded-xl p-4 sm:p-5 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-slate-500">৬টি টেকনোলজি</p>
+            <Building2 className="w-4 h-4 text-blue-700 shrink-0" />
+          </div>
+          <p className="mt-2 text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">
+            {BSPI_DEPARTMENTS.length}
+          </p>
+          <p className="mt-1 text-xs text-slate-500 tabular-nums">
+            সক্রিয় ক্লাস রুটিন {routines.length}টি
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('notices')}
+          className="text-left bg-white/95 border border-slate-200/90 hover:border-blue-300 rounded-xl p-4 sm:p-5 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-slate-500">সক্রিয় নোটিশ</p>
+            <Megaphone className="w-4 h-4 text-blue-700 shrink-0" />
+          </div>
+          <p className="mt-2 text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">
+            {notices.length}
+          </p>
+          <p className="mt-1 text-xs text-slate-500 tabular-nums">
+            {observationStats.urgentNotices}টি জরুরি ঘোষণা
+          </p>
+        </button>
+      </section>
+
+      {/* Pending Teacher Approval Alert Strip */}
+      {pendingFacultyApprovals.length > 0 && (
+        <div className="p-4 rounded-xl border border-blue-200 bg-blue-50/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <UserCheck className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
+            <div>
+              <p className="text-xs sm:text-sm font-bold text-slate-900 tabular-nums">
+                {pendingFacultyApprovals.length} জন নতুন শিক্ষক অনুমোদনের অপেক্ষায় আছেন
+              </p>
+              <p className="text-xs text-slate-600 mt-0.5">
+                বায়োডাটা যাচাই করে শিক্ষক রোল অনুমোদন করলে তাদের প্যানেল সক্রিয় হবে।
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSubTab('roles')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <span>অনুমোদন প্যানেল খুলুন</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Clean Control Sub-Navigation */}
       <div className="flex flex-wrap items-center gap-1.5 p-1.5 bg-slate-100 rounded-xl w-fit max-w-full overflow-x-auto">
         {(
           [
-            { id: 'observation', label: 'ক্যাম্পাস অবজারভেশন', icon: Building2 },
-            { id: 'import', label: 'ডাটা ইম্পোর্ট সেন্টার', icon: Upload },
-            { id: 'records', label: 'শিক্ষার্থী ও শিক্ষক তথ্য', icon: Users },
-            { id: 'roles', label: 'ইউজার রোল ম্যানেজমেন্ট', icon: UserCog },
+            { id: 'overview', label: 'ক্যাম্পাস ওভারভিউ', icon: Building2 },
+            {
+              id: 'students',
+              label: `শিক্ষার্থী ব্যবস্থাপনা (${campusStudents.length})`,
+              icon: Users,
+            },
+            {
+              id: 'faculty',
+              label: `শিক্ষক ব্যবস্থাপনা (${campusFaculty.length})`,
+              icon: GraduationCap,
+            },
+            {
+              id: 'roles',
+              label:
+                pendingFacultyApprovals.length > 0
+                  ? `ইউজার ও রোল (${pendingFacultyApprovals.length})`
+                  : 'ইউজার ও রোল',
+              icon: UserCog,
+            },
+            { id: 'import', label: 'বাল্ক ইম্পোর্ট', icon: Upload },
           ] as const
         ).map((tab) => {
           const Icon = tab.icon;
@@ -861,26 +1121,18 @@ export function AdminPanel({
               key={tab.id}
               type="button"
               onClick={() => setSubTab(tab.id)}
-              className={`relative inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 active
-                  ? 'text-slate-900'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-white text-slate-900 shadow-xs border border-slate-200/80'
+                  : 'text-slate-600 hover:text-slate-900 border border-transparent'
               }`}
             >
-              {active && (
-                <motion.span
-                  layoutId="admin-panel-subtab"
-                  transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                  className="absolute inset-0 rounded-lg bg-white shadow-xs"
-                  aria-hidden="true"
-                />
-              )}
               <Icon
-                className={`relative z-10 w-3.5 h-3.5 ${
+                className={`w-3.5 h-3.5 ${
                   active ? 'text-blue-700' : 'text-slate-400'
                 }`}
               />
-              <span className="relative z-10">{tab.label}</span>
+              <span className="tabular-nums">{tab.label}</span>
             </button>
           );
         })}
@@ -893,190 +1145,155 @@ export function AdminPanel({
         </div>
       )}
 
-      {/* SUB-TAB 1: OBSERVATION */}
-      {subTab === 'observation' && (
-        <div className="space-y-6">
-          <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white/95 border border-slate-200/90 rounded-xl p-5">
-              <p className="text-xs font-medium text-slate-500">ডাটাবেসে শিক্ষার্থী</p>
-              <p className="mt-2 text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">
-                {campusStudents.length}
-              </p>
-              <p className="mt-1 text-xs text-slate-500 tabular-nums">
-                ১ম শিফট {observationStats.firstShift} · ২য় শিফট {observationStats.secondShift}
-              </p>
+      {/* TAB 1: CAMPUS OVERVIEW */}
+      {subTab === 'overview' && (
+        <div className="grid lg:grid-cols-12 gap-6 items-start">
+          {/* 6-Technology Breakdown Table */}
+          <section className="lg:col-span-7 bg-white/95 border border-slate-200/90 rounded-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200/80 flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  BSPI-এর ৬টি টেকনোলজি অনুযায়ী জনবল ও ক্লাস
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  যেকোনো সংখ্যায় ক্লিক করে ওই টেকনোলজির শিক্ষার্থী বা শিক্ষক তালিকা দেখুন
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSubTab('import')}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span>বাল্ক ইম্পোর্ট</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
             </div>
-
-            <div className="bg-white/95 border border-slate-200/90 rounded-xl p-5">
-              <p className="text-xs font-medium text-slate-500">নিবন্ধিত শিক্ষক</p>
-              <p className="mt-2 text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">
-                {campusFaculty.length}
-              </p>
-              <p className="mt-1 text-xs text-slate-500">৬টি টেকনোলজিতে কর্মরত</p>
-            </div>
-
-            <div className="bg-white/95 border border-slate-200/90 rounded-xl p-5">
-              <p className="text-xs font-medium text-slate-500">প্রকাশিত নোটিশ ও রুটিন</p>
-              <p className="mt-2 text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">
-                {notices.length} / {routines.length}
-              </p>
-              <p className="mt-1 text-xs text-slate-500 tabular-nums">
-                {observationStats.urgentNotices}টি জরুরি নোটিশ
-              </p>
-            </div>
-
-            <div className="bg-white/95 border border-slate-200/90 rounded-xl p-5">
-              <p className="text-xs font-medium text-slate-500">পোর্টাল অ্যাকাউন্ট</p>
-              <p className="mt-2 text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">
-                {directoryProfiles.length}
-              </p>
-              <p className="mt-1 text-xs text-slate-500 tabular-nums">
-                অ্যাডমিন {observationStats.roleCounts.admin} · শিক্ষক {observationStats.roleCounts.teacher} · শিক্ষার্থী {observationStats.roleCounts.student}
-              </p>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200/80 bg-slate-50 text-xs font-semibold text-slate-600">
+                    <th className="py-3 px-4">টেকনোলজি</th>
+                    <th className="py-3 px-4 text-right">শিক্ষার্থী</th>
+                    <th className="py-3 px-4 text-right">শিক্ষক</th>
+                    <th className="py-3 px-4 text-right">ক্লাস রুটিন</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200/80 text-sm tabular-nums">
+                  {BSPI_DEPARTMENTS.map((dept) => {
+                    const row = observationStats.deptCounts.get(dept) ?? {
+                      students: 0,
+                      faculty: 0,
+                      routines: 0,
+                    };
+                    return (
+                      <tr key={dept} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-4 font-medium text-slate-900">
+                          {dept}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setStudentDeptFilter(dept);
+                              setStudentShiftFilter('All');
+                              setStudentSemesterFilter('All');
+                              setSubTab('students');
+                            }}
+                            className="font-semibold text-blue-700 hover:underline cursor-pointer"
+                          >
+                            {row.students} জন
+                          </button>
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFacultyDeptFilter(dept);
+                              setFacultyShiftFilter('All');
+                              setSubTab('faculty');
+                            }}
+                            className="font-semibold text-slate-700 hover:text-blue-700 hover:underline cursor-pointer"
+                          >
+                            {row.faculty} জন
+                          </button>
+                        </td>
+                        <td className="py-3 px-4 text-right text-slate-600">
+                          {row.routines}টি
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           </section>
 
-          <div className="grid lg:grid-cols-12 gap-6 items-start">
-            {/* Department Table */}
-            <section className="lg:col-span-7 bg-white/95 border border-slate-200/90 rounded-xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-200/80 flex items-center justify-between">
-                <div>
-                  <h2 className="text-base font-bold text-slate-900">
-                    BSPI-এর ৬টি টেকনোলজি সারসংক্ষেপ
-                  </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    শুধুমাত্র অনুমোদিত ৬টি ডিপার্টমেন্টের লাইভ পরিসংখ্যান
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSubTab('import')}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-800 cursor-pointer"
-                >
-                  <span>ডাটা ইম্পোর্ট</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
+          {/* Right Column: Semester Breakdown & Portal Roles Snapshot */}
+          <div className="lg:col-span-5 space-y-5">
+            <section className="bg-white/95 border border-slate-200/90 rounded-xl p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-slate-900">
+                  সেমিস্টারভিত্তিক শিক্ষার্থী বণ্টন
+                </h2>
+                <span className="text-xs text-slate-500 tabular-nums">
+                  ১ম – ৮ম
+                </span>
               </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200/80 bg-slate-50 text-xs font-semibold text-slate-600">
-                      <th className="py-3 px-4">টেকনোলজি</th>
-                      <th className="py-3 px-4 text-right">শিক্ষার্থী</th>
-                      <th className="py-3 px-4 text-right">শিক্ষক</th>
-                      <th className="py-3 px-4 text-right">ক্লাস স্লট</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200/80 text-sm tabular-nums">
-                    {BSPI_DEPARTMENTS.map((dept) => {
-                      const row = observationStats.deptCounts.get(dept) ?? {
-                        students: 0,
-                        faculty: 0,
-                        routines: 0,
-                      };
-                      return (
-                        <tr key={dept} className="hover:bg-slate-50/70">
-                          <td className="py-3 px-4 font-medium text-slate-900">
-                            {dept}
-                          </td>
-                          <td className="py-3 px-4 text-right font-semibold text-slate-900">
-                            {row.students}
-                          </td>
-                          <td className="py-3 px-4 text-right text-slate-700">
-                            {row.faculty}
-                          </td>
-                          <td className="py-3 px-4 text-right text-slate-700">
-                            {row.routines}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+              <div className="grid grid-cols-2 gap-2 text-xs tabular-nums">
+                {SEMESTERS.map((sem) => (
+                  <button
+                    key={sem}
+                    type="button"
+                    onClick={() => {
+                      setStudentDeptFilter('All');
+                      setStudentShiftFilter('All');
+                      setStudentSemesterFilter(sem);
+                      setSubTab('students');
+                    }}
+                    className="px-3 py-2.5 rounded-lg bg-slate-50 border border-slate-200/80 hover:border-blue-300 hover:bg-blue-50/60 flex items-center justify-between transition-colors cursor-pointer"
+                  >
+                    <span className="text-slate-700 font-medium">
+                      {SEMESTER_BN[sem]}
+                    </span>
+                    <span className="font-mono font-bold text-slate-900">
+                      {observationStats.semesterCounts.get(sem) ?? 0}
+                    </span>
+                  </button>
+                ))}
               </div>
             </section>
 
-            {/* Quick Management Links & Semester Breakdown */}
-            <section className="lg:col-span-5 space-y-4">
-              <div className="bg-white/95 border border-slate-200/90 rounded-xl p-5 space-y-3">
-                <h2 className="text-base font-bold text-slate-900">
-                  দ্রুত অ্যাডমিন অ্যাকশন
+            <section className="bg-white/95 border border-slate-200/90 rounded-xl p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-slate-900">
+                  পোর্টাল অ্যাকাউন্ট ও রোল সারসংক্ষেপ
                 </h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setSubTab('import')}
-                    className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50 hover:border-blue-300 text-left transition-colors cursor-pointer"
-                  >
-                    <Upload className="w-4 h-4 text-blue-700 mb-2" />
-                    <p className="text-xs font-bold text-slate-900">
-                      Data Import Center
-                    </p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      CSV / Excel / JSON আপলোড
-                    </p>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setSubTab('roles')}
-                    className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50 hover:border-blue-300 text-left transition-colors cursor-pointer"
-                  >
-                    <UserCog className="w-4 h-4 text-blue-700 mb-2" />
-                    <p className="text-xs font-bold text-slate-900">
-                      রোল ম্যানেজমেন্ট
-                    </p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      Teacher / Admin রোল দিন
-                    </p>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('notices')}
-                    className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50 hover:border-blue-300 text-left transition-colors cursor-pointer"
-                  >
-                    <Megaphone className="w-4 h-4 text-blue-700 mb-2" />
-                    <p className="text-xs font-bold text-slate-900">
-                      নতুন নোটিশ পোস্ট
-                    </p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      সকল শিক্ষার্থীর জন্য ঘোষণা
-                    </p>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('routines')}
-                    className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-blue-50 hover:border-blue-300 text-left transition-colors cursor-pointer"
-                  >
-                    <CalendarDays className="w-4 h-4 text-blue-700 mb-2" />
-                    <p className="text-xs font-bold text-slate-900">
-                      ক্লাস রুটিন ম্যানেজার
-                    </p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      সপ্তাহ ও শিফট অনুযায়ী স্লট
-                    </p>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('roles')}
+                  className="text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
+                >
+                  রোল পরিচালনা
+                </button>
               </div>
-
-              <div className="bg-white/95 border border-slate-200/90 rounded-xl p-5 space-y-3">
-                <h3 className="text-sm font-bold text-slate-900">
-                  সেমিস্টারভিত্তিক শিক্ষার্থী সংখ্যা
-                </h3>
-                <div className="grid grid-cols-2 gap-2 text-xs tabular-nums">
-                  {SEMESTERS.map((sem) => (
-                    <div
-                      key={sem}
-                      className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-between"
-                    >
-                      <span className="text-slate-600">{SEMESTER_BN[sem]}</span>
-                      <span className="font-mono font-semibold text-slate-900">
-                        {observationStats.semesterCounts.get(sem) ?? 0}
-                      </span>
-                    </div>
-                  ))}
+              <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200/80">
+                  <p className="text-lg font-bold text-slate-900">
+                    {observationStats.roleCounts.admin}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">অ্যাডমিন</p>
+                </div>
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200/80">
+                  <p className="text-lg font-bold text-slate-900">
+                    {observationStats.roleCounts.teacher}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">শিক্ষক</p>
+                </div>
+                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200/80">
+                  <p className="text-lg font-bold text-slate-900">
+                    {observationStats.roleCounts.student}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">শিক্ষার্থী</p>
                 </div>
               </div>
             </section>
@@ -1084,7 +1301,1105 @@ export function AdminPanel({
         </div>
       )}
 
-      {/* SUB-TAB 2: DATA IMPORT CENTER */}
+      {/* TAB 2: STUDENT MANAGEMENT */}
+      {subTab === 'students' && (
+        <div className="space-y-5">
+          {/* Student Action & Multi-Filter Bar */}
+          <div className="bg-white/95 border border-slate-200/90 rounded-xl p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 tabular-nums">
+                  শিক্ষার্থী তালিকা ও পূর্ণ নিয়ন্ত্রণ ({filteredStudentRecords.length}{' '}
+                  / {campusStudents.length})
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  রোল, টেকনোলজি, শিফট বা সেমিস্টার অনুযায়ী খুঁজুন এবং তথ্য যোগ, এডিট বা ডিলিট করুন।
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (showStudentForm) {
+                    resetStudentForm();
+                    setShowStudentForm(false);
+                  } else {
+                    resetStudentForm();
+                    setShowStudentForm(true);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {showStudentForm ? (
+                  <>
+                    <X className="w-3.5 h-3.5" />
+                    <span>ফর্ম বন্ধ করুন</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>+ নতুন শিক্ষার্থী যোগ করুন</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5">
+              <div className="relative lg:col-span-4">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={studentSearch}
+                  onChange={(e) => setStudentSearch(e.target.value)}
+                  placeholder="নাম, বোর্ড রোল, রেজি. বা ফোন..."
+                  className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                />
+              </div>
+
+              <select
+                aria-label="টেকনোলজি ফিল্টার"
+                value={studentDeptFilter}
+                onChange={(e) => setStudentDeptFilter(e.target.value)}
+                className="lg:col-span-4 px-3 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="All">সব টেকনোলজি (৬টি)</option>
+                {BSPI_DEPARTMENTS.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="শিফট ফিল্টার"
+                value={studentShiftFilter}
+                onChange={(e) => setStudentShiftFilter(e.target.value)}
+                className="lg:col-span-2 px-3 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="All">সব শিফট</option>
+                {SHIFTS.map((s) => (
+                  <option key={s} value={s}>
+                    {SHIFT_BN[s] ?? s}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="সেমিস্টার ফিল্টার"
+                value={studentSemesterFilter}
+                onChange={(e) => setStudentSemesterFilter(e.target.value)}
+                className="lg:col-span-2 px-3 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="All">সব সেমিস্টার</option>
+                {SEMESTERS.map((sem) => (
+                  <option key={sem} value={sem}>
+                    {SEMESTER_BN[sem]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {hasStudentFilters && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStudentSearch('');
+                    setStudentDeptFilter('All');
+                    setStudentShiftFilter('All');
+                    setStudentSemesterFilter('All');
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>ফিল্টার রিসেট করুন</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Collapsible Add / Edit Student Form */}
+          {(showStudentForm || editingStudentId !== null) && (
+            <form
+              onSubmit={handleSaveStudent}
+              className="bg-white/95 border border-blue-200/90 rounded-xl p-5 space-y-4 shadow-xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900">
+                  {editingStudentId
+                    ? 'শিক্ষার্থীর তথ্য ও বায়োডাটা সম্পাদনা'
+                    : 'নতুন শিক্ষার্থী ও বায়োডাটা যুক্ত করুন'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetStudentForm();
+                    setShowStudentForm(false);
+                  }}
+                  className="text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                >
+                  বাতিল করুন
+                </button>
+              </div>
+
+              <div className="flex items-center gap-3.5 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+                <AvatarBadge
+                  name={stName || 'ST'}
+                  photoUrl={stPhotoUrl}
+                  size="lg"
+                />
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs font-semibold text-slate-800">
+                    শিক্ষার্থীর ছবি (ঐচ্ছিক)
+                  </p>
+                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer">
+                      <Camera className="w-3.5 h-3.5 text-blue-700" />
+                      <span>
+                        {uploadingRecordPhoto ? 'প্রসেস হচ্ছে...' : 'ছবি আপলোড'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={(e) => void handleRecordPhotoPick(e, 'students')}
+                        className="sr-only"
+                        disabled={uploadingRecordPhoto || savingRecord}
+                      />
+                    </label>
+                    {stPhotoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setStPhotoUrl('')}
+                        className="text-xs text-red-700 hover:underline cursor-pointer"
+                      >
+                        ছবি মুছুন
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                <input
+                  type="text"
+                  required
+                  maxLength={120}
+                  value={stName}
+                  onChange={(e) => setStName(e.target.value)}
+                  placeholder="শিক্ষার্থীর পুরো নাম *"
+                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                />
+                <input
+                  type="text"
+                  required
+                  maxLength={40}
+                  value={stRoll}
+                  onChange={(e) => setStRoll(e.target.value)}
+                  placeholder="বোর্ড রোল নম্বর *"
+                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
+                />
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={stReg}
+                  onChange={(e) => setStReg(e.target.value)}
+                  placeholder="রেজিস্ট্রেশন নম্বর"
+                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
+                />
+                <select
+                  value={stDept}
+                  onChange={(e) =>
+                    setStDept(e.target.value as BspiDepartmentName)
+                  }
+                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                >
+                  {BSPI_DEPARTMENTS.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={stShift}
+                  onChange={(e) => setStShift(e.target.value as ShiftType)}
+                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                >
+                  {SHIFTS.map((s) => (
+                    <option key={s} value={s}>
+                      {SHIFT_BN[s] ?? s}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={stSemester}
+                  onChange={(e) => setStSemester(e.target.value as SemesterType)}
+                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                >
+                  {SEMESTERS.map((sem) => (
+                    <option key={sem} value={sem}>
+                      {SEMESTER_BN[sem]}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="email"
+                  maxLength={160}
+                  value={stEmail}
+                  onChange={(e) => setStEmail(e.target.value)}
+                  placeholder="ইমেইল ঠিকানা"
+                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
+                />
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={stPhone}
+                  onChange={(e) => setStPhone(e.target.value)}
+                  placeholder="মোবাইল নম্বর"
+                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    maxLength={30}
+                    value={stBatch}
+                    onChange={(e) => setStBatch(e.target.value)}
+                    placeholder="ব্যাচ (২০২৩)"
+                    className="px-2.5 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                  <input
+                    type="text"
+                    maxLength={20}
+                    value={stSection}
+                    onChange={(e) => setStSection(e.target.value)}
+                    placeholder="সেকশন (A/B)"
+                    className="px-2.5 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    maxLength={30}
+                    value={stSession}
+                    onChange={(e) => setStSession(e.target.value)}
+                    placeholder="সেশন (২০২৩-২৪)"
+                    className="px-2.5 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                  <select
+                    value={stBloodGroup}
+                    onChange={(e) => setStBloodGroup(e.target.value)}
+                    className="px-2.5 py-2 text-sm border border-slate-300 rounded-lg"
+                  >
+                    <option value="">রক্তের গ্রুপ</option>
+                    {BLOOD_GROUPS.map((bg) => (
+                      <option key={bg} value={bg}>
+                        {bg}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <input
+                  type="text"
+                  maxLength={500}
+                  value={stBio}
+                  onChange={(e) => setStBio(e.target.value)}
+                  placeholder="ঠিকানা বা সংক্ষিপ্ত পরিচিতি (ঐচ্ছিক)"
+                  className="sm:col-span-2 lg:col-span-2 px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="submit"
+                  disabled={savingRecord || uploadingRecordPhoto}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>
+                    {savingRecord
+                      ? 'সেভ হচ্ছে...'
+                      : editingStudentId
+                        ? 'তথ্য আপডেট করুন'
+                        : 'শিক্ষার্থী সেভ করুন'}
+                  </span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Student Table */}
+          <div className="bg-white/95 border border-slate-200/90 rounded-xl overflow-hidden">
+            {filteredStudentRecords.length === 0 ? (
+              <div className="p-10 text-center space-y-2">
+                <p className="text-sm font-semibold text-slate-800">
+                  কোনো শিক্ষার্থীর তথ্য পাওয়া যায়নি
+                </p>
+                <p className="text-xs text-slate-500">
+                  অন্য টেকনোলজি, শিফট বা সেমিস্টার বেছে দেখুন অথবা নতুন শিক্ষার্থী যুক্ত করুন।
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto max-h-[540px]">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200/80 bg-slate-50 text-xs font-semibold text-slate-600">
+                      <th className="py-3 px-4">রোল</th>
+                      <th className="py-3 px-4">শিক্ষার্থী ও যোগাযোগ</th>
+                      <th className="py-3 px-4">টেকনোলজি</th>
+                      <th className="py-3 px-4">শিফট ও সেমিস্টার</th>
+                      <th className="py-3 px-4 text-right">অ্যাকশন</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/80 text-xs">
+                    {filteredStudentRecords.slice(0, 200).map((s) => (
+                      <tr key={s.id} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-4 font-mono font-semibold text-blue-800 tabular-nums whitespace-nowrap">
+                          {s.roll_number}
+                        </td>
+                        <td className="py-2.5 px-4 font-medium text-slate-900">
+                          <div className="flex items-center gap-2.5">
+                            <AvatarBadge
+                              name={s.full_name}
+                              photoUrl={s.photo_url}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <p className="font-semibold text-slate-900 truncate">
+                                {s.full_name}
+                              </p>
+                              {(s.phone || s.contact_email) && (
+                                <p className="text-[11px] font-mono text-slate-500 truncate">
+                                  {s.phone || s.contact_email}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-700">
+                          {s.department}
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">
+                          {SHIFT_BN[s.shift] ?? s.shift} ·{' '}
+                          {SEMESTER_BN[s.semester] ?? s.semester}
+                          {s.batch ? ` · ব্যাচ ${s.batch}` : ''}
+                          {s.section ? ` (${s.section})` : ''}
+                        </td>
+                        <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-1">
+                          {onSelectBioTarget && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSelectBioTarget({
+                                  kind: 'student',
+                                  record: s,
+                                })
+                              }
+                              className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:text-blue-700 hover:border-blue-200 cursor-pointer"
+                              aria-label="বায়োডাটা দেখুন"
+                              title="বায়োডাটা দেখুন"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => startEditStudent(s)}
+                            className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:text-blue-700 hover:border-blue-200 cursor-pointer"
+                            aria-label="সম্পাদনা"
+                            title="তথ্য এডিট করুন"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleDeleteRecord('students', s.id, s.full_name)
+                            }
+                            disabled={deletingRecordId === s.id}
+                            className="p-1.5 rounded-md border border-slate-200 text-slate-500 hover:text-red-700 hover:border-red-200 cursor-pointer disabled:opacity-50"
+                            aria-label="মুছুন"
+                            title="ডিলিট করুন"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: FACULTY MANAGEMENT */}
+      {subTab === 'faculty' && (
+        <div className="space-y-5">
+          {/* Faculty Action & Filter Bar */}
+          <div className="bg-white/95 border border-slate-200/90 rounded-xl p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 tabular-nums">
+                  শিক্ষক ও অতিথি শিক্ষক ব্যবস্থাপনা ({filteredFacultyRecords.length}{' '}
+                  / {campusFaculty.length})
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  নতুন শিক্ষক যোগ করুন, ডিপার্টমেন্ট বা শিফট পরিবর্তন করুন এবং বায়োডাটা আপডেট রাখুন।
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (showFacultyForm) {
+                    resetFacultyForm();
+                    setShowFacultyForm(false);
+                  } else {
+                    resetFacultyForm();
+                    setShowFacultyForm(true);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {showFacultyForm ? (
+                  <>
+                    <X className="w-3.5 h-3.5" />
+                    <span>ফর্ম বন্ধ করুন</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>+ নতুন শিক্ষক যোগ করুন</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5">
+              <div className="relative lg:col-span-5">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={facultySearch}
+                  onChange={(e) => setFacultySearch(e.target.value)}
+                  placeholder="শিক্ষকের নাম, পদবি, বিষয় বা ফোন..."
+                  className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                />
+              </div>
+
+              <select
+                aria-label="শিক্ষকের টেকনোলজি ফিল্টার"
+                value={facultyDeptFilter}
+                onChange={(e) => setFacultyDeptFilter(e.target.value)}
+                className="lg:col-span-4 px-3 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="All">সব টেকনোলজি (৬টি)</option>
+                {BSPI_DEPARTMENTS.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="শিক্ষকের শিফট ফিল্টার"
+                value={facultyShiftFilter}
+                onChange={(e) => setFacultyShiftFilter(e.target.value)}
+                className="lg:col-span-3 px-3 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="All">সব শিফট</option>
+                {FACULTY_SHIFTS.map((s) => (
+                  <option key={s} value={s}>
+                    {SHIFT_BN[s] ?? s}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {hasFacultyFilters && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFacultySearch('');
+                    setFacultyDeptFilter('All');
+                    setFacultyShiftFilter('All');
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>ফিল্টার রিসেট করুন</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Collapsible Add / Edit Faculty Form */}
+          {(showFacultyForm || editingFacultyId !== null) && (
+            <form
+              onSubmit={handleSaveFaculty}
+              className="bg-white/95 border border-blue-200/90 rounded-xl p-5 space-y-4 shadow-xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900">
+                  {editingFacultyId
+                    ? 'শিক্ষকের তথ্য ও বায়োডাটা সম্পাদনা'
+                    : 'নতুন শিক্ষক / অতিথি শিক্ষক যুক্ত করুন'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetFacultyForm();
+                    setShowFacultyForm(false);
+                  }}
+                  className="text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                >
+                  বাতিল করুন
+                </button>
+              </div>
+
+              <div className="flex items-center gap-3.5 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+                <AvatarBadge
+                  name={facName || 'TR'}
+                  photoUrl={facPhotoUrl}
+                  size="lg"
+                />
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs font-semibold text-slate-800">
+                    শিক্ষকের ছবি (ঐচ্ছিক)
+                  </p>
+                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer">
+                      <Camera className="w-3.5 h-3.5 text-blue-700" />
+                      <span>
+                        {uploadingRecordPhoto ? 'প্রসেস হচ্ছে...' : 'ছবি আপলোড'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={(e) => void handleRecordPhotoPick(e, 'faculty')}
+                        className="sr-only"
+                        disabled={uploadingRecordPhoto || savingRecord}
+                      />
+                    </label>
+                    {facPhotoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setFacPhotoUrl('')}
+                        className="text-xs text-red-700 hover:underline cursor-pointer"
+                      >
+                        ছবি মুছুন
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-blue-200/80 bg-blue-50/55 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={facIsGuest}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setFacIsGuest(checked);
+                    if (checked) {
+                      setFacShift('Both Shifts');
+                      if (facDesignation === 'Instructor') {
+                        setFacDesignation('Guest Teacher');
+                      }
+                    }
+                  }}
+                  className="mt-0.5 w-4 h-4 rounded border-slate-300 text-blue-700"
+                />
+                <span className="text-xs text-slate-700">
+                  <strong className="font-semibold text-slate-900">
+                    অতিথি শিক্ষক (Guest Teacher)
+                  </strong>{' '}
+                  — ১ম ও ২য় উভয় শিফটে ক্লাস নেওয়ার জন্য সক্রিয় করুন
+                </span>
+              </label>
+
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                <input
+                  type="text"
+                  required
+                  maxLength={120}
+                  value={facName}
+                  onChange={(e) => setFacName(e.target.value)}
+                  placeholder="শিক্ষকের পুরো নাম *"
+                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                />
+                <select
+                  value={facDesignation}
+                  onChange={(e) => setFacDesignation(e.target.value)}
+                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                >
+                  {customDesignationNeeded && (
+                    <option value={facDesignation}>{facDesignation}</option>
+                  )}
+                  {TEACHER_DESIGNATIONS.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={facDept}
+                  onChange={(e) =>
+                    setFacDept(e.target.value as BspiDepartmentName)
+                  }
+                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                >
+                  {BSPI_DEPARTMENTS.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={facShift}
+                  onChange={(e) =>
+                    setFacShift(e.target.value as FacultyShiftType)
+                  }
+                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                >
+                  {FACULTY_SHIFTS.map((s) => (
+                    <option key={s} value={s}>
+                      {SHIFT_BN[s] ?? s}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={facPhone}
+                  onChange={(e) => setFacPhone(e.target.value)}
+                  placeholder="ফোন নম্বর"
+                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
+                />
+                <input
+                  type="email"
+                  maxLength={160}
+                  value={facEmail}
+                  onChange={(e) => setFacEmail(e.target.value)}
+                  placeholder="ইমেইল"
+                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
+                />
+                <input
+                  type="text"
+                  maxLength={160}
+                  value={facQualification}
+                  onChange={(e) => setFacQualification(e.target.value)}
+                  placeholder="শিক্ষাগত যোগ্যতা (যেমন: B.Sc in CSE)"
+                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                />
+                <input
+                  type="text"
+                  maxLength={240}
+                  value={facSubjects}
+                  onChange={(e) => setFacSubjects(e.target.value)}
+                  placeholder="পাঠদানের বিষয়সমূহ"
+                  className="sm:col-span-2 px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                />
+                <input
+                  type="text"
+                  maxLength={500}
+                  value={facBio}
+                  onChange={(e) => setFacBio(e.target.value)}
+                  placeholder="সংক্ষিপ্ত পরিচিতি (ঐচ্ছিক)"
+                  className="sm:col-span-2 lg:col-span-3 px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="submit"
+                  disabled={savingRecord || uploadingRecordPhoto}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>
+                    {savingRecord
+                      ? 'সেভ হচ্ছে...'
+                      : editingFacultyId
+                        ? 'তথ্য আপডেট করুন'
+                        : 'শিক্ষক সেভ করুন'}
+                  </span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Faculty Table */}
+          <div className="bg-white/95 border border-slate-200/90 rounded-xl overflow-hidden">
+            {filteredFacultyRecords.length === 0 ? (
+              <div className="p-10 text-center space-y-2">
+                <p className="text-sm font-semibold text-slate-800">
+                  কোনো শিক্ষকের তথ্য পাওয়া যায়নি
+                </p>
+                <p className="text-xs text-slate-500">
+                  ফিল্টার পরিবর্তন করে দেখুন অথবা নতুন শিক্ষক যুক্ত করুন।
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto max-h-[540px]">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200/80 bg-slate-50 text-xs font-semibold text-slate-600">
+                      <th className="py-3 px-4">শিক্ষক ও পদবি</th>
+                      <th className="py-3 px-4">টেকনোলজি</th>
+                      <th className="py-3 px-4">শিফট</th>
+                      <th className="py-3 px-4">যোগাযোগ</th>
+                      <th className="py-3 px-4 text-right">অ্যাকশন</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/80 text-xs">
+                    {filteredFacultyRecords.map((f) => (
+                      <tr key={f.id} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-4">
+                          <div className="flex items-center gap-2.5">
+                            <AvatarBadge
+                              name={f.full_name}
+                              photoUrl={f.photo_url}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <p className="font-semibold text-slate-900 truncate">
+                                {f.full_name}
+                              </p>
+                              <p className="text-slate-500 truncate">
+                                {f.designation}
+                                {f.is_guest_teacher ? ' · অতিথি' : ''}
+                                {f.verification_status === 'pending'
+                                  ? ' · অনুমোদন অপেক্ষমাণ'
+                                  : ''}
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-700">
+                          {f.department}
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">
+                          {SHIFT_BN[f.shift] ?? f.shift}
+                        </td>
+                        <td className="py-2.5 px-4 font-mono text-slate-600">
+                          {f.contact_phone || f.contact_email || '—'}
+                        </td>
+                        <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-1">
+                          {f.verification_status === 'pending' && (
+                            <button
+                              type="button"
+                              disabled={updatingRoleFor === f.id}
+                              onClick={() => void handleApprovePendingTeacher(f)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-700 text-white text-[11px] font-semibold hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                              title="শিক্ষক হিসেবে অনুমোদন করুন"
+                            >
+                              <UserCheck className="w-3 h-3" />
+                              <span>অনুমোদন</span>
+                            </button>
+                          )}
+                          {onSelectBioTarget && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSelectBioTarget({
+                                  kind: 'faculty',
+                                  record: f,
+                                })
+                              }
+                              className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:text-blue-700 hover:border-blue-200 cursor-pointer"
+                              aria-label="বায়োডাটা দেখুন"
+                              title="বায়োডাটা দেখুন"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => startEditFaculty(f)}
+                            className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:text-blue-700 hover:border-blue-200 cursor-pointer"
+                            aria-label="সম্পাদনা"
+                            title="তথ্য এডিট করুন"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleDeleteRecord('faculty', f.id, f.full_name)
+                            }
+                            disabled={deletingRecordId === f.id}
+                            className="p-1.5 rounded-md border border-slate-200 text-slate-500 hover:text-red-700 hover:border-red-200 cursor-pointer disabled:opacity-50"
+                            aria-label="মুছুন"
+                            title="ডিলিট করুন"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: USER & ROLE CONTROL */}
+      {subTab === 'roles' && (
+        <div className="space-y-6">
+          {/* Pending Teacher Verification Approvals */}
+          {pendingFacultyApprovals.length > 0 && (
+            <section className="bg-blue-50/75 border border-blue-200 rounded-xl overflow-hidden">
+              <div className="px-5 py-4 border-b border-blue-200 flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+                    <UserCheck className="w-4 h-4 text-blue-700 shrink-0" />
+                    <span className="tabular-nums">
+                      নতুন শিক্ষক নিবন্ধন অনুমোদন ({pendingFacultyApprovals.length})
+                    </span>
+                  </h2>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    যারা সাইন-আপের সময় শিক্ষক পরিচয় দিয়ে বায়োডাটা জমা দিয়েছেন, অনুমোদন করলে তাদের শিক্ষক প্যানেল চালু হবে।
+                  </p>
+                </div>
+              </div>
+              <div className="divide-y divide-blue-200/70 bg-white/90">
+                {pendingFacultyApprovals.map((f) => (
+                  <div
+                    key={f.id}
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <AvatarBadge
+                        name={f.full_name}
+                        photoUrl={f.photo_url}
+                        size="md"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-slate-900 truncate">
+                          {f.full_name}
+                        </p>
+                        <p className="text-xs text-slate-600 truncate">
+                          {f.designation}
+                          {f.is_guest_teacher ? ' (অতিথি শিক্ষক)' : ''} ·{' '}
+                          {f.department} · {SHIFT_BN[f.shift] ?? f.shift}
+                        </p>
+                        {(f.contact_email || f.contact_phone) && (
+                          <p className="text-xs font-mono text-slate-500 truncate mt-0.5">
+                            {f.contact_email || f.contact_phone}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {onSelectBioTarget && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onSelectBioTarget({ kind: 'faculty', record: f })
+                          }
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>বায়োডাটা</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={updatingRoleFor === f.id}
+                        onClick={() => void handleApprovePendingTeacher(f)}
+                        className="px-3.5 py-1.5 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                      >
+                        {updatingRoleFor === f.id
+                          ? 'অনুমোদন হচ্ছে...'
+                          : 'শিক্ষক অনুমোদন করুন'}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Manual Role Assign Form by Email/UID */}
+          <form
+            onSubmit={handleManualRoleSubmit}
+            className="bg-white/95 border border-slate-200/90 rounded-xl p-5 space-y-4"
+          >
+            <div>
+              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0" />
+                <span>নিরাপদ রোল ম্যানেজমেন্ট (Firebase Custom Claims)</span>
+              </h2>
+              <p className="text-xs text-slate-600 mt-1">
+                নতুন সাইন-আপ করা প্রতিটি অ্যাকাউন্ট স্বয়ংক্রিয়ভাবে student থাকে। শুধুমাত্র অ্যাডমিন এখান থেকে কাউকে teacher বা admin রোল দিতে পারবেন।
+              </p>
+            </div>
+
+            <div className="grid sm:grid-cols-12 gap-3">
+              <input
+                type="text"
+                required
+                value={roleTargetInput}
+                onChange={(e) => setRoleTargetInput(e.target.value)}
+                placeholder="ইউজারের ইমেইল অথবা Firebase UID লিখুন..."
+                className="sm:col-span-6 px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+              <select
+                value={roleTargetValue}
+                onChange={(e) => setRoleTargetValue(e.target.value as UserRole)}
+                className="sm:col-span-3 px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              >
+                <option value="student">শিক্ষার্থী (Student)</option>
+                <option value="teacher">শিক্ষক (Teacher)</option>
+                <option value="admin">অ্যাডমিন (Admin)</option>
+              </select>
+              <button
+                type="submit"
+                disabled={updatingRoleFor !== null}
+                className="sm:col-span-3 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs sm:text-sm font-semibold hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+              >
+                {updatingRoleFor ? 'আপডেট হচ্ছে...' : 'রোল নির্ধারণ করুন'}
+              </button>
+            </div>
+          </form>
+
+          {/* Registered Users Role Control Table */}
+          <section className="bg-white/95 border border-slate-200/90 rounded-xl overflow-hidden">
+            <div className="p-4 border-b border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 tabular-nums">
+                  নিবন্ধিত ব্যবহারকারী ও রোল টেবিল ({filteredDirectoryProfiles.length})
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  নিজের রোল বা মূল বুটস্ট্র্যাপড অ্যাডমিনের ({BOOTSTRAPPED_ADMIN_EMAIL}) রোল পরিবর্তন সুরক্ষিত।
+                </p>
+              </div>
+
+              <div className="relative sm:w-64">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={roleSearch}
+                  onChange={(e) => setRoleSearch(e.target.value)}
+                  placeholder="নাম বা ইমেইল খুঁজুন..."
+                  className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                />
+              </div>
+            </div>
+
+            {filteredDirectoryProfiles.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500">
+                কোনো নিবন্ধিত ব্যবহারকারী পাওয়া যায়নি।
+              </div>
+            ) : (
+              <div className="overflow-x-auto max-h-[480px]">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200/80 bg-slate-50 text-xs font-semibold text-slate-600">
+                      <th className="py-3 px-4">ব্যবহারকারী ও ইমেইল</th>
+                      <th className="py-3 px-4">টেকনোলজি ও শিফট</th>
+                      <th className="py-3 px-4">বর্তমান রোল</th>
+                      <th className="py-3 px-4 text-right">রোল পরিবর্তন</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/80 text-xs">
+                    {filteredDirectoryProfiles.map((member) => {
+                      const isSelf = member.uid === profile.uid;
+                      const isBootAdmin =
+                        member.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL;
+                      const locked = isSelf || isBootAdmin;
+                      const selectedRole =
+                        rowSelectedRoles[member.uid] ?? member.role;
+                      const isBusy = updatingRoleFor === member.uid;
+
+                      return (
+                        <tr key={member.uid} className="hover:bg-slate-50/70">
+                          <td className="py-3 px-4">
+                            <p className="font-semibold text-slate-900">
+                              {member.full_name}
+                              {isSelf ? ' (আপনি)' : ''}
+                            </p>
+                            <p className="font-mono text-[11px] text-slate-500 mt-0.5">
+                              {member.email}
+                            </p>
+                          </td>
+                          <td className="py-3 px-4 text-slate-600">
+                            <span>{member.department}</span>
+                            {member.shift && (
+                              <span className="text-slate-400">
+                                {' '}
+                                · {SHIFT_BN[member.shift] ?? member.shift}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 font-semibold text-slate-800 whitespace-nowrap">
+                            {ROLE_BN[member.role]}
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            {locked ? (
+                              <span className="text-xs font-semibold text-blue-800">
+                                সুরক্ষিত অ্যাকাউন্ট
+                              </span>
+                            ) : (
+                              <div className="inline-flex items-center gap-2">
+                                <select
+                                  aria-label={`${member.full_name} রোল`}
+                                  value={selectedRole}
+                                  onChange={(e) =>
+                                    setRowSelectedRoles((prev) => ({
+                                      ...prev,
+                                      [member.uid]: e.target.value as UserRole,
+                                    }))
+                                  }
+                                  className="px-2.5 py-1.5 text-xs font-medium border border-slate-300 rounded-lg bg-white"
+                                >
+                                  <option value="student">
+                                    শিক্ষার্থী (Student)
+                                  </option>
+                                  <option value="teacher">
+                                    শিক্ষক (Teacher)
+                                  </option>
+                                  <option value="admin">
+                                    অ্যাডমিন (Admin)
+                                  </option>
+                                </select>
+                                <button
+                                  type="button"
+                                  disabled={
+                                    isBusy || selectedRole === member.role
+                                  }
+                                  onClick={() =>
+                                    void handleAssignRole(
+                                      {
+                                        uid: member.uid,
+                                        email: member.email,
+                                        label: member.full_name,
+                                      },
+                                      selectedRole,
+                                    )
+                                  }
+                                  className="px-3 py-1.5 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                                >
+                                  {isBusy ? 'আপডেট হচ্ছে...' : 'রোল সেভ'}
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB 5: BULK IMPORT CENTER */}
       {subTab === 'import' && (
         <div className="space-y-6">
           <section className="bg-white/95 border border-slate-200/90 rounded-xl p-5 sm:p-6 space-y-5">
@@ -1092,7 +2407,7 @@ export function AdminPanel({
               <div>
                 <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
                   <FileSpreadsheet className="w-5 h-5 text-blue-700 shrink-0" />
-                  <span>Data Import Center (CSV, Excel, JSON)</span>
+                  <span>বাল্ক ডাটা ইম্পোর্ট (CSV, Excel, JSON)</span>
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 mt-1">
                   একসাথে অনেক শিক্ষার্থী বা শিক্ষকের তথ্য আপলোড করুন। ইম্পোর্ট করার আগে নিচে প্রিভিউ টেবিল ও ভুল ফরম্যাটের সতর্কবার্তা দেখতে পাবেন।
@@ -1107,8 +2422,8 @@ export function AdminPanel({
                 <Download className="w-4 h-4 text-blue-700" />
                 <span>
                   {importKind === 'students'
-                    ? 'Sample Student CSV ডাউনলোড'
-                    : 'Sample Faculty CSV ডাউনলোড'}
+                    ? 'নমুনা শিক্ষার্থী CSV ডাউনলোড'
+                    : 'নমুনা শিক্ষক CSV ডাউনলোড'}
                 </span>
               </button>
             </div>
@@ -1373,854 +2688,6 @@ export function AdminPanel({
               )}
             </section>
           )}
-        </div>
-      )}
-
-      {/* SUB-TAB 3: MANUAL STUDENT & FACULTY MANAGEMENT */}
-      {subTab === 'records' && (
-        <div className="space-y-6">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit">
-            <button
-              type="button"
-              onClick={() => setRecordScope('students')}
-              className={`px-3.5 py-2 text-xs font-semibold rounded-md cursor-pointer ${
-                recordScope === 'students'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              শিক্ষার্থী তালিকা ({campusStudents.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setRecordScope('faculty')}
-              className={`px-3.5 py-2 text-xs font-semibold rounded-md cursor-pointer ${
-                recordScope === 'faculty'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              শিক্ষক তালিকা ({campusFaculty.length})
-            </button>
-          </div>
-
-          {recordScope === 'students' ? (
-            <form
-              onSubmit={handleSaveStudent}
-              className="bg-white/95 border border-slate-200/90 rounded-xl p-5 space-y-4"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-slate-900">
-                  {editingStudentId
-                    ? 'শিক্ষার্থীর পূর্ণ তথ্য ও বায়োডাটা সম্পাদনা'
-                    : 'একজন নতুন শিক্ষার্থী ও বায়োডাটা যুক্ত করুন'}
-                </h2>
-                {editingStudentId && (
-                  <button
-                    type="button"
-                    onClick={resetStudentForm}
-                    className="text-xs font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
-                  >
-                    বাতিল
-                  </button>
-                )}
-              </div>
-
-              <div className="flex items-center gap-3.5 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-                <AvatarBadge
-                  name={stName || 'ST'}
-                  photoUrl={stPhotoUrl}
-                  size="lg"
-                />
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs font-semibold text-slate-800">
-                    শিক্ষার্থীর ছবি (ঐচ্ছিক)
-                  </p>
-                  <div className="mt-1 flex flex-wrap items-center gap-2">
-                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer">
-                      <Camera className="w-3.5 h-3.5 text-blue-700" />
-                      <span>
-                        {uploadingRecordPhoto ? 'প্রসেস হচ্ছে...' : 'ছবি আপলোড'}
-                      </span>
-                      <input
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp"
-                        onChange={(e) => void handleRecordPhotoPick(e, 'students')}
-                        className="sr-only"
-                        disabled={uploadingRecordPhoto || savingRecord}
-                      />
-                    </label>
-                    {stPhotoUrl && (
-                      <button
-                        type="button"
-                        onClick={() => setStPhotoUrl('')}
-                        className="text-xs text-red-700 hover:underline cursor-pointer"
-                      >
-                        ছবি মুছুন
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                <input
-                  type="text"
-                  required
-                  maxLength={120}
-                  value={stName}
-                  onChange={(e) => setStName(e.target.value)}
-                  placeholder="শিক্ষার্থীর পুরো নাম *"
-                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                />
-                <input
-                  type="text"
-                  required
-                  maxLength={40}
-                  value={stRoll}
-                  onChange={(e) => setStRoll(e.target.value)}
-                  placeholder="বোর্ড রোল নম্বর *"
-                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
-                />
-                <input
-                  type="text"
-                  maxLength={40}
-                  value={stReg}
-                  onChange={(e) => setStReg(e.target.value)}
-                  placeholder="রেজিস্ট্রেশন নম্বর"
-                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
-                />
-                <select
-                  value={stDept}
-                  onChange={(e) =>
-                    setStDept(e.target.value as BspiDepartmentName)
-                  }
-                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                >
-                  {BSPI_DEPARTMENTS.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={stShift}
-                  onChange={(e) => setStShift(e.target.value as ShiftType)}
-                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                >
-                  {SHIFTS.map((s) => (
-                    <option key={s} value={s}>
-                      {SHIFT_BN[s] ?? s}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={stSemester}
-                  onChange={(e) => setStSemester(e.target.value as SemesterType)}
-                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                >
-                  {SEMESTERS.map((sem) => (
-                    <option key={sem} value={sem}>
-                      {SEMESTER_BN[sem]}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="email"
-                  maxLength={160}
-                  value={stEmail}
-                  onChange={(e) => setStEmail(e.target.value)}
-                  placeholder="ইমেইল ঠিকানা"
-                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
-                />
-                <input
-                  type="text"
-                  maxLength={40}
-                  value={stPhone}
-                  onChange={(e) => setStPhone(e.target.value)}
-                  placeholder="মোবাইল নম্বর"
-                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
-                />
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    maxLength={30}
-                    value={stSession}
-                    onChange={(e) => setStSession(e.target.value)}
-                    placeholder="সেশন (২০২৩-২৪)"
-                    className="px-2.5 py-2 text-sm border border-slate-300 rounded-lg"
-                  />
-                  <select
-                    value={stBloodGroup}
-                    onChange={(e) => setStBloodGroup(e.target.value)}
-                    className="px-2.5 py-2 text-sm border border-slate-300 rounded-lg"
-                  >
-                    <option value="">রক্তের গ্রুপ</option>
-                    {BLOOD_GROUPS.map((bg) => (
-                      <option key={bg} value={bg}>
-                        {bg}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <input
-                  type="text"
-                  maxLength={500}
-                  value={stBio}
-                  onChange={(e) => setStBio(e.target.value)}
-                  placeholder="ঠিকানা বা সংক্ষিপ্ত পরিচিতি (ঐচ্ছিক)"
-                  className="sm:col-span-2 lg:col-span-3 px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                />
-              </div>
-
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  disabled={savingRecord || uploadingRecordPhoto}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>
-                    {savingRecord
-                      ? 'সেভ হচ্ছে...'
-                      : editingStudentId
-                        ? 'আপডেট করুন'
-                        : 'শিক্ষার্থী যুক্ত করুন'}
-                  </span>
-                </button>
-              </div>
-            </form>
-          ) : (
-            <form
-              onSubmit={handleSaveFaculty}
-              className="bg-white/95 border border-slate-200/90 rounded-xl p-5 space-y-4"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-slate-900">
-                  {editingFacultyId
-                    ? 'শিক্ষকের তথ্য ও বায়োডাটা সম্পাদনা'
-                    : 'একজন নতুন শিক্ষক / অতিথি শিক্ষক যুক্ত করুন'}
-                </h2>
-                {editingFacultyId && (
-                  <button
-                    type="button"
-                    onClick={resetFacultyForm}
-                    className="text-xs font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
-                  >
-                    বাতিল
-                  </button>
-                )}
-              </div>
-
-              <div className="flex items-center gap-3.5 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-                <AvatarBadge
-                  name={facName || 'TR'}
-                  photoUrl={facPhotoUrl}
-                  size="lg"
-                />
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs font-semibold text-slate-800">
-                    শিক্ষকের ছবি (ঐচ্ছিক)
-                  </p>
-                  <div className="mt-1 flex flex-wrap items-center gap-2">
-                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer">
-                      <Camera className="w-3.5 h-3.5 text-blue-700" />
-                      <span>
-                        {uploadingRecordPhoto ? 'প্রসেস হচ্ছে...' : 'ছবি আপলোড'}
-                      </span>
-                      <input
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp"
-                        onChange={(e) => void handleRecordPhotoPick(e, 'faculty')}
-                        className="sr-only"
-                        disabled={uploadingRecordPhoto || savingRecord}
-                      />
-                    </label>
-                    {facPhotoUrl && (
-                      <button
-                        type="button"
-                        onClick={() => setFacPhotoUrl('')}
-                        className="text-xs text-red-700 hover:underline cursor-pointer"
-                      >
-                        ছবি মুছুন
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-blue-200/80 bg-blue-50/55 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={facIsGuest}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    setFacIsGuest(checked);
-                    if (checked) {
-                      setFacShift('Both Shifts');
-                      if (facDesignation === 'Instructor') {
-                        setFacDesignation('Guest Teacher');
-                      }
-                    }
-                  }}
-                  className="mt-0.5 w-4 h-4 rounded border-slate-300 text-blue-700"
-                />
-                <span className="text-xs text-slate-700">
-                  <strong className="font-semibold text-slate-900">
-                    অতিথি শিক্ষক (Guest Teacher)
-                  </strong>{' '}
-                  — ১ম ও ২য় উভয় শিফটে ক্লাস নেওয়ার জন্য সক্রিয় করুন
-                </span>
-              </label>
-
-              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                <input
-                  type="text"
-                  required
-                  maxLength={120}
-                  value={facName}
-                  onChange={(e) => setFacName(e.target.value)}
-                  placeholder="শিক্ষকের পুরো নাম *"
-                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                />
-                <select
-                  value={
-                    (TEACHER_DESIGNATIONS as readonly string[]).includes(
-                      facDesignation,
-                    )
-                      ? facDesignation
-                      : 'Instructor'
-                  }
-                  onChange={(e) => setFacDesignation(e.target.value)}
-                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                >
-                  {TEACHER_DESIGNATIONS.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={facDept}
-                  onChange={(e) =>
-                    setFacDept(e.target.value as BspiDepartmentName)
-                  }
-                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                >
-                  {BSPI_DEPARTMENTS.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={facShift}
-                  onChange={(e) =>
-                    setFacShift(e.target.value as FacultyShiftType)
-                  }
-                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                >
-                  {FACULTY_SHIFTS.map((s) => (
-                    <option key={s} value={s}>
-                      {SHIFT_BN[s] ?? s}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  maxLength={40}
-                  value={facPhone}
-                  onChange={(e) => setFacPhone(e.target.value)}
-                  placeholder="ফোন নম্বর"
-                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
-                />
-                <input
-                  type="email"
-                  maxLength={160}
-                  value={facEmail}
-                  onChange={(e) => setFacEmail(e.target.value)}
-                  placeholder="ইমেইল"
-                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
-                />
-                <input
-                  type="text"
-                  maxLength={160}
-                  value={facQualification}
-                  onChange={(e) => setFacQualification(e.target.value)}
-                  placeholder="শিক্ষাগত যোগ্যতা (যেমন: B.Sc in CSE)"
-                  className="px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                />
-                <input
-                  type="text"
-                  maxLength={240}
-                  value={facSubjects}
-                  onChange={(e) => setFacSubjects(e.target.value)}
-                  placeholder="পাঠদানের বিষয়সমূহ"
-                  className="sm:col-span-2 px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                />
-                <input
-                  type="text"
-                  maxLength={500}
-                  value={facBio}
-                  onChange={(e) => setFacBio(e.target.value)}
-                  placeholder="সংক্ষিপ্ত পরিচিতি (ঐচ্ছিক)"
-                  className="sm:col-span-2 lg:col-span-3 px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                />
-              </div>
-
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  disabled={savingRecord || uploadingRecordPhoto}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>
-                    {savingRecord
-                      ? 'সেভ হচ্ছে...'
-                      : editingFacultyId
-                        ? 'আপডেট করুন'
-                        : 'শিক্ষক যুক্ত করুন'}
-                  </span>
-                </button>
-              </div>
-            </form>
-          )}
-
-          {/* Search & List */}
-          <div className="bg-white/95 border border-slate-200/90 rounded-xl overflow-hidden">
-            <div className="p-4 border-b border-slate-200/80 flex flex-col sm:flex-row sm:items-center gap-3">
-              <div className="relative flex-1 sm:max-w-xs">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={recordSearch}
-                  onChange={(e) => setRecordSearch(e.target.value)}
-                  placeholder="নাম, রোল বা ফোন খুঁজুন..."
-                  className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-lg"
-                />
-              </div>
-
-              <select
-                value={recordDeptFilter}
-                onChange={(e) => setRecordDeptFilter(e.target.value)}
-                className="px-3 py-2 text-xs font-medium border border-slate-300 rounded-lg sm:w-64"
-              >
-                <option value="All">সব টেকনোলজি (৬টি)</option>
-                {BSPI_DEPARTMENTS.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {recordScope === 'students' ? (
-              filteredStudentRecords.length === 0 ? (
-                <div className="p-8 text-center text-xs text-slate-500">
-                  কোনো শিক্ষার্থীর তথ্য পাওয়া যায়নি।
-                </div>
-              ) : (
-                <div className="overflow-x-auto max-h-[420px]">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200/80 bg-slate-50 text-xs font-semibold text-slate-600">
-                        <th className="py-2.5 px-4">রোল</th>
-                        <th className="py-2.5 px-4">নাম ও বায়োডাটা</th>
-                        <th className="py-2.5 px-4">টেকনোলজি</th>
-                        <th className="py-2.5 px-4">শিফট ও সেমিস্টার</th>
-                        <th className="py-2.5 px-4 text-right">অ্যাকশন</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200/80 text-xs">
-                      {filteredStudentRecords.slice(0, 150).map((s) => (
-                        <tr key={s.id} className="hover:bg-slate-50/70">
-                          <td className="py-2.5 px-4 font-mono font-semibold text-blue-800 tabular-nums">
-                            {s.roll_number}
-                          </td>
-                          <td className="py-2.5 px-4 font-medium text-slate-900">
-                            <div className="flex items-center gap-2">
-                              <AvatarBadge
-                                name={s.full_name}
-                                photoUrl={s.photo_url}
-                                size="sm"
-                              />
-                              <div className="min-w-0">
-                                <p className="truncate">{s.full_name}</p>
-                                {(s.phone || s.contact_email) && (
-                                  <p className="text-[11px] font-mono text-slate-400 truncate">
-                                    {s.phone || s.contact_email}
-                                  </p>
-                                )}
-                              </div>
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-4 text-slate-700">
-                            {s.department}
-                          </td>
-                          <td className="py-2.5 px-4 text-slate-600">
-                            {SHIFT_BN[s.shift] ?? s.shift} ·{' '}
-                            {SEMESTER_BN[s.semester] ?? s.semester}
-                          </td>
-                          <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-1">
-                            {onSelectBioTarget && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onSelectBioTarget({
-                                    kind: 'student',
-                                    record: s,
-                                  })
-                                }
-                                className="p-1.5 rounded border border-slate-200 text-slate-600 hover:text-blue-700 cursor-pointer"
-                                aria-label="বায়োডাটা দেখুন"
-                                title="বায়োডাটা দেখুন"
-                              >
-                                <Eye className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => startEditStudent(s)}
-                              className="p-1.5 rounded border border-slate-200 text-slate-600 hover:text-blue-700 cursor-pointer"
-                              aria-label="সম্পাদনা"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void handleDeleteRecord('students', s.id, s.full_name)
-                              }
-                              disabled={deletingRecordId === s.id}
-                              className="p-1.5 rounded border border-slate-200 text-slate-500 hover:text-red-700 cursor-pointer disabled:opacity-50"
-                              aria-label="মুছুন"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )
-            ) : filteredFacultyRecords.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-500">
-                কোনো শিক্ষকের তথ্য পাওয়া যায়নি।
-              </div>
-            ) : (
-              <div className="overflow-x-auto max-h-[420px]">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200/80 bg-slate-50 text-xs font-semibold text-slate-600">
-                      <th className="py-2.5 px-4">নাম ও পদবি</th>
-                      <th className="py-2.5 px-4">টেকনোলজি</th>
-                      <th className="py-2.5 px-4">শিফট</th>
-                      <th className="py-2.5 px-4">যোগাযোগ</th>
-                      <th className="py-2.5 px-4 text-right">অ্যাকশন</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200/80 text-xs">
-                    {filteredFacultyRecords.map((f) => (
-                      <tr key={f.id} className="hover:bg-slate-50/70">
-                        <td className="py-2.5 px-4">
-                          <div className="flex items-center gap-2">
-                            <AvatarBadge
-                              name={f.full_name}
-                              photoUrl={f.photo_url}
-                              size="sm"
-                            />
-                            <div className="min-w-0">
-                              <p className="font-semibold text-slate-900 truncate">
-                                {f.full_name}
-                              </p>
-                              <p className="text-slate-500 truncate">
-                                {f.designation}
-                                {f.is_guest_teacher ? ' · অতিথি' : ''}
-                              </p>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="py-2.5 px-4 text-slate-700">
-                          {f.department}
-                        </td>
-                        <td className="py-2.5 px-4 text-slate-600">
-                          {SHIFT_BN[f.shift] ?? f.shift}
-                        </td>
-                        <td className="py-2.5 px-4 font-mono text-slate-600">
-                          {f.contact_phone || f.contact_email || '—'}
-                        </td>
-                        <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-1">
-                          {onSelectBioTarget && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onSelectBioTarget({
-                                  kind: 'faculty',
-                                  record: f,
-                                })
-                              }
-                              className="p-1.5 rounded border border-slate-200 text-slate-600 hover:text-blue-700 cursor-pointer"
-                              aria-label="বায়োডাটা দেখুন"
-                              title="বায়োডাটা দেখুন"
-                            >
-                              <Eye className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => startEditFaculty(f)}
-                            className="p-1.5 rounded border border-slate-200 text-slate-600 hover:text-blue-700 cursor-pointer"
-                            aria-label="সম্পাদনা"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void handleDeleteRecord('faculty', f.id, f.full_name)
-                            }
-                            disabled={deletingRecordId === f.id}
-                            className="p-1.5 rounded border border-slate-200 text-slate-500 hover:text-red-700 cursor-pointer disabled:opacity-50"
-                            aria-label="মুছুন"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* SUB-TAB 4: USER ROLE MANAGEMENT */}
-      {subTab === 'roles' && (
-        <div className="space-y-6">
-          {/* Pending Teacher Verification Approvals */}
-          {pendingFacultyApprovals.length > 0 && (
-            <section className="bg-blue-50/75 border border-blue-200 rounded-xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-blue-200 flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
-                    <UserCheck className="w-4 h-4 text-blue-700 shrink-0" />
-                    <span>
-                      নতুন শিক্ষক নিবন্ধন অনুমোদন ({pendingFacultyApprovals.length})
-                    </span>
-                  </h2>
-                  <p className="text-xs text-slate-600 mt-0.5">
-                    যারা সাইন-আপের সময় শিক্ষক পরিচয় দিয়ে বায়োডাটা জমা দিয়েছেন, অনুমোদন করলে তাদের শিক্ষক প্যানেল চালু হবে।
-                  </p>
-                </div>
-              </div>
-              <div className="divide-y divide-blue-200/70 bg-white/90">
-                {pendingFacultyApprovals.map((f) => (
-                  <div
-                    key={f.id}
-                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <AvatarBadge
-                        name={f.full_name}
-                        photoUrl={f.photo_url}
-                        size="md"
-                      />
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-slate-900 truncate">
-                          {f.full_name}
-                        </p>
-                        <p className="text-xs text-slate-600 truncate">
-                          {f.designation}
-                          {f.is_guest_teacher ? ' (অতিথি শিক্ষক)' : ''} ·{' '}
-                          {f.department} · {SHIFT_BN[f.shift] ?? f.shift}
-                        </p>
-                        {(f.contact_email || f.contact_phone) && (
-                          <p className="text-xs font-mono text-slate-500 truncate mt-0.5">
-                            {f.contact_email || f.contact_phone}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      {onSelectBioTarget && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onSelectBioTarget({ kind: 'faculty', record: f })
-                          }
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>বায়োডাটা</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        disabled={updatingRoleFor === f.id}
-                        onClick={() => void handleApprovePendingTeacher(f)}
-                        className="px-3.5 py-1.5 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                      >
-                        {updatingRoleFor === f.id
-                          ? 'অনুমোদন হচ্ছে...'
-                          : 'শিক্ষক অনুমোদন করুন'}
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Manual Role Assign Form by Email/UID */}
-          <form
-            onSubmit={handleManualRoleSubmit}
-            className="bg-white/95 border border-slate-200/90 rounded-xl p-5 space-y-4"
-          >
-            <div>
-              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0" />
-                <span>নিরাপদ রোল ম্যানেজমেন্ট (Firebase Custom Claims)</span>
-              </h2>
-              <p className="text-xs text-slate-600 mt-1">
-                নতুন সাইন-আপ করা প্রতিটি অ্যাকাউন্ট স্বয়ংক্রিয়ভাবে student থাকে। শুধুমাত্র অ্যাডমিন এখান থেকে কাউকে teacher বা admin রোল দিতে পারবেন।
-              </p>
-            </div>
-
-            <div className="grid sm:grid-cols-12 gap-3">
-              <input
-                type="text"
-                required
-                value={roleTargetInput}
-                onChange={(e) => setRoleTargetInput(e.target.value)}
-                placeholder="ইউজারের ইমেইল অথবা Firebase UID লিখুন..."
-                className="sm:col-span-6 px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
-              />
-              <select
-                value={roleTargetValue}
-                onChange={(e) => setRoleTargetValue(e.target.value as UserRole)}
-                className="sm:col-span-3 px-3 py-2 text-sm border border-slate-300 rounded-lg"
-              >
-                <option value="student">শিক্ষার্থী (Student)</option>
-                <option value="teacher">শিক্ষক (Teacher)</option>
-                <option value="admin">অ্যাডমিন (Admin)</option>
-              </select>
-              <button
-                type="submit"
-                disabled={updatingRoleFor !== null}
-                className="sm:col-span-3 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs sm:text-sm font-semibold hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
-              >
-                {updatingRoleFor ? 'আপডেট হচ্ছে...' : 'রোল নির্ধারণ করুন'}
-              </button>
-            </div>
-          </form>
-
-          {/* Registered Users List */}
-          <section className="bg-white/95 border border-slate-200/90 rounded-xl overflow-hidden">
-            <div className="p-4 border-b border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">
-                  নিবন্ধিত ব্যবহারকারীগণ ({filteredDirectoryProfiles.length})
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  নিজের রোল বা মূল বুটস্ট্র্যাপড অ্যাডমিনের ({BOOTSTRAPPED_ADMIN_EMAIL}) রোল এখান থেকে পরিবর্তন করা যাবে না।
-                </p>
-              </div>
-
-              <div className="relative sm:w-64">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={roleSearch}
-                  onChange={(e) => setRoleSearch(e.target.value)}
-                  placeholder="নাম বা ইমেইল খুঁজুন..."
-                  className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-lg"
-                />
-              </div>
-            </div>
-
-            <div className="divide-y divide-slate-200/80">
-              {filteredDirectoryProfiles.map((member) => {
-                const isSelf = member.uid === profile.uid;
-                const isBootAdmin =
-                  member.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL;
-                const locked = isSelf || isBootAdmin;
-                const selectedRole =
-                  rowSelectedRoles[member.uid] ?? member.role;
-                const isBusy = updatingRoleFor === member.uid;
-
-                return (
-                  <div
-                    key={member.uid}
-                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-slate-900 truncate">
-                        {member.full_name}
-                        {isSelf ? ' (আপনি)' : ''}
-                      </p>
-                      <p className="text-xs font-mono text-slate-500 truncate">
-                        {member.email}
-                      </p>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {member.department}
-                        {member.shift
-                          ? ` · ${SHIFT_BN[member.shift] ?? member.shift}`
-                          : ''}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      {locked ? (
-                        <span className="text-xs font-semibold text-blue-800 px-3 py-1.5 rounded-lg bg-blue-50 border border-blue-200">
-                          {ROLE_BN[member.role]} · সুরক্ষিত
-                        </span>
-                      ) : (
-                        <>
-                          <select
-                            aria-label={`${member.full_name} রোল`}
-                            value={selectedRole}
-                            onChange={(e) =>
-                              setRowSelectedRoles((prev) => ({
-                                ...prev,
-                                [member.uid]: e.target.value as UserRole,
-                              }))
-                            }
-                            className="px-3 py-1.5 text-xs font-medium border border-slate-300 rounded-lg bg-white"
-                          >
-                            <option value="student">শিক্ষার্থী (Student)</option>
-                            <option value="teacher">শিক্ষক (Teacher)</option>
-                            <option value="admin">অ্যাডমিন (Admin)</option>
-                          </select>
-                          <button
-                            type="button"
-                            disabled={isBusy || selectedRole === member.role}
-                            onClick={() =>
-                              void handleAssignRole(
-                                {
-                                  uid: member.uid,
-                                  email: member.email,
-                                  label: member.full_name,
-                                },
-                                selectedRole,
-                              )
-                            }
-                            className="px-3 py-1.5 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-45 cursor-pointer whitespace-nowrap"
-                          >
-                            {isBusy ? 'আপডেট হচ্ছে...' : 'রোল সেভ করুন'}
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
         </div>
       )}
     </div>

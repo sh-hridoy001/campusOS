@@ -294,6 +294,8 @@ service cloud.firestore {
           'department',
           'shift',
           'semester',
+          'batch',
+          'section',
           'contact_email',
           'phone',
           'session',
@@ -309,6 +311,8 @@ service cloud.firestore {
         && isValidBspiDepartment(data.department)
         && isValidShift(data.shift)
         && isValidSemester(data.semester)
+        && (!('batch' in data) || (data.batch is string && data.batch.size() <= 30))
+        && (!('section' in data) || (data.section is string && data.section.size() <= 20))
         && (!('contact_email' in data) || (data.contact_email is string && data.contact_email.size() <= 160))
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
         && (!('session' in data) || (data.session is string && data.session.size() <= 30))
@@ -317,6 +321,28 @@ service cloud.firestore {
         && (!('photo_url' in data) || isValidProfilePhoto(data.photo_url))
         && isValidId(data.created_by)
         && data.created_at is timestamp;
+    }
+
+    function isValidStudentPrivateInfo(data) {
+      return data.keys().hasAll(['created_by', 'created_at'])
+        && data.keys().hasOnly([
+          'registration_number',
+          'contact_email',
+          'phone',
+          'blood_group',
+          'bio',
+          'created_by',
+          'created_at',
+          'updated_at'
+        ])
+        && (!('registration_number' in data) || (data.registration_number is string && data.registration_number.size() <= 40))
+        && (!('contact_email' in data) || (data.contact_email is string && data.contact_email.size() <= 160))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && (!('blood_group' in data) || (data.blood_group is string && data.blood_group.size() <= 10))
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 500))
+        && isValidId(data.created_by)
+        && data.created_at is timestamp
+        && (!('updated_at' in data) || data.updated_at is timestamp);
     }
 
     function isValidCampusFaculty(data) {
@@ -416,6 +442,8 @@ service cloud.firestore {
           'department',
           'shift',
           'semester',
+          'batch',
+          'section',
           'contact_email',
           'phone',
           'session',
@@ -428,6 +456,45 @@ service cloud.firestore {
       allow delete: if isSignedIn()
         && isValidId(studentId)
         && isAdmin();
+
+      match /private/{infoId} {
+        allow get: if isSignedIn()
+          && isValidId(studentId)
+          && infoId == 'info'
+          && (isAdmin() || isTeacher() || isOwner(studentId));
+        allow list: if isSignedIn()
+          && isValidId(studentId)
+          && (isAdmin() || isTeacher() || isOwner(studentId));
+
+        allow create: if isSignedIn()
+          && isValidId(studentId)
+          && infoId == 'info'
+          && isValidStudentPrivateInfo(incoming())
+          && incoming().created_by == request.auth.uid
+          && incoming().created_at == request.time
+          && (isAdmin() || isOwner(studentId));
+
+        allow update: if isSignedIn()
+          && isValidId(studentId)
+          && infoId == 'info'
+          && isValidStudentPrivateInfo(incoming())
+          && incoming().created_by == existing().created_by
+          && incoming().created_at == existing().created_at
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'registration_number',
+            'contact_email',
+            'phone',
+            'blood_group',
+            'bio',
+            'updated_at'
+          ])
+          && (isAdmin() || isOwner(studentId));
+
+        allow delete: if isSignedIn()
+          && isValidId(studentId)
+          && infoId == 'info'
+          && (isAdmin() || isOwner(studentId));
+      }
     }
 
     match /campus_faculty/{facultyId} {

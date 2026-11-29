@@ -31,6 +31,7 @@ import {
   OperationType,
 } from '../lib/firebase';
 import { compressProfileImage } from '../lib/imageUtils';
+import { upsertStudentDirectoryRecord } from '../lib/studentDirectory';
 import { BSPI_INSTITUTE } from '../data/bspi';
 import {
   BLOOD_GROUPS,
@@ -94,6 +95,8 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
   const [studentShift, setStudentShift] = useState<ShiftType>('1st Shift');
   const [semester, setSemester] = useState<SemesterType>('1st Semester');
   const [sessionYear, setSessionYear] = useState('');
+  const [batch, setBatch] = useState('');
+  const [section, setSection] = useState('');
   const [bloodGroup, setBloodGroup] = useState('');
 
   // Teacher / Guest Teacher bio-data state
@@ -126,6 +129,8 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
           qualification: qualification.trim().slice(0, 160),
           subjects: subjects.trim().slice(0, 240),
           session: sessionYear.trim().slice(0, 30),
+          batch: batch.trim().slice(0, 30),
+          section: section.trim().slice(0, 20),
           blood_group: bloodGroup.trim().slice(0, 10),
           bio: bio.trim().slice(0, 500),
           photo_url: photoUrl,
@@ -259,33 +264,30 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
           );
         }
 
-        // Save full bio-data profile document in database
+        // Save full bio-data profile document in database (public + private/info for students)
         if (accountCategory === 'student') {
-          const studentPath = `campus_students/${credential.user.uid}`;
-          try {
-            await setDoc(doc(db, 'campus_students', credential.user.uid), {
+          await upsertStudentDirectoryRecord({
+            studentId: credential.user.uid,
+            actorUid: credential.user.uid,
+            publicData: {
               full_name: cleanName,
-              roll_number: rollNumber.trim().slice(0, 40),
-              registration_number: regNumber.trim().slice(0, 40),
+              roll_number: rollNumber,
               department,
               shift: studentShift,
               semester,
-              contact_email: cleanEmail.slice(0, 160),
-              phone: phone.trim().slice(0, 40),
-              session: sessionYear.trim().slice(0, 30),
-              blood_group: bloodGroup.trim().slice(0, 10),
-              bio: bio.trim().slice(0, 500),
+              batch,
+              section,
+              session: sessionYear,
               photo_url: photoUrl,
-              created_by: credential.user.uid,
-              created_at: serverTimestamp(),
-            });
-          } catch (firestoreErr) {
-            handleFirestoreError(
-              firestoreErr,
-              OperationType.CREATE,
-              studentPath,
-            );
-          }
+            },
+            privateData: {
+              registration_number: regNumber,
+              contact_email: cleanEmail,
+              phone,
+              blood_group: bloodGroup,
+              bio,
+            },
+          });
         } else {
           const facultyPath = `campus_faculty/${credential.user.uid}`;
           try {
@@ -816,6 +818,43 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                               </option>
                             ))}
                           </select>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label
+                            htmlFor="auth-batch"
+                            className="block text-xs font-medium text-slate-700 mb-1"
+                          >
+                            ব্যাচ (Batch)
+                          </label>
+                          <input
+                            id="auth-batch"
+                            type="text"
+                            maxLength={30}
+                            value={batch}
+                            onChange={(e) => setBatch(e.target.value)}
+                            placeholder="যেমন: ২০২৩"
+                            className="w-full px-2.5 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="auth-section"
+                            className="block text-xs font-medium text-slate-700 mb-1"
+                          >
+                            সেকশন (Section)
+                          </label>
+                          <input
+                            id="auth-section"
+                            type="text"
+                            maxLength={20}
+                            value={section}
+                            onChange={(e) => setSection(e.target.value)}
+                            placeholder="যেমন: A / B"
+                            className="w-full px-2.5 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                          />
                         </div>
                       </div>
 
