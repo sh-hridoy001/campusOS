@@ -42,16 +42,24 @@ service cloud.firestore {
       return isTokenAdmin() || hasTrustedRoleClaim('admin');
     }
 
+    function isManager() {
+      return hasTrustedRoleClaim('manager');
+    }
+
+    function isManagerOrAdmin() {
+      return isAdmin() || isManager();
+    }
+
     function isTeacher() {
       return hasTrustedRoleClaim('teacher');
     }
 
     function isStaffOrAdmin() {
-      return isAdmin() || isTeacher();
+      return isAdmin() || isManager() || isTeacher();
     }
 
     function isValidRole(val) {
-      return val is string && val in ['student', 'teacher', 'admin'];
+      return val is string && val in ['student', 'teacher', 'manager', 'admin'];
     }
 
     function isValidShift(val) {
@@ -245,11 +253,11 @@ service cloud.firestore {
         && incoming().created_by == existing().created_by
         && incoming().created_at == existing().created_at
         && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'category', 'is_urgent'])
-        && (isAdmin() || (isTeacher() && existing().created_by == request.auth.uid));
+        && (isManagerOrAdmin() || (isTeacher() && existing().created_by == request.auth.uid));
 
       allow delete: if isSignedIn()
         && isValidId(noticeId)
-        && (isAdmin() || (isTeacher() && existing().created_by == request.auth.uid));
+        && (isManagerOrAdmin() || (isTeacher() && existing().created_by == request.auth.uid));
     }
 
     function isValidBspiDepartment(val) {
@@ -428,7 +436,7 @@ service cloud.firestore {
         && isValidCampusStudent(incoming())
         && incoming().created_by == request.auth.uid
         && incoming().created_at == request.time
-        && (isAdmin() || isOwner(studentId));
+        && (isManagerOrAdmin() || isOwner(studentId));
 
       allow update: if isSignedIn()
         && isValidId(studentId)
@@ -451,20 +459,20 @@ service cloud.firestore {
           'bio',
           'photo_url'
         ])
-        && (isAdmin() || isOwner(studentId));
+        && (isManagerOrAdmin() || isOwner(studentId));
 
       allow delete: if isSignedIn()
         && isValidId(studentId)
-        && isAdmin();
+        && isManagerOrAdmin();
 
       match /private/{infoId} {
         allow get: if isSignedIn()
           && isValidId(studentId)
           && infoId == 'info'
-          && (isAdmin() || isTeacher() || isOwner(studentId));
+          && (isManagerOrAdmin() || isTeacher() || isOwner(studentId));
         allow list: if isSignedIn()
           && isValidId(studentId)
-          && (isAdmin() || isTeacher() || isOwner(studentId));
+          && (isManagerOrAdmin() || isTeacher() || isOwner(studentId));
 
         allow create: if isSignedIn()
           && isValidId(studentId)
@@ -472,7 +480,7 @@ service cloud.firestore {
           && isValidStudentPrivateInfo(incoming())
           && incoming().created_by == request.auth.uid
           && incoming().created_at == request.time
-          && (isAdmin() || isOwner(studentId));
+          && (isManagerOrAdmin() || isOwner(studentId));
 
         allow update: if isSignedIn()
           && isValidId(studentId)
@@ -488,12 +496,12 @@ service cloud.firestore {
             'bio',
             'updated_at'
           ])
-          && (isAdmin() || isOwner(studentId));
+          && (isManagerOrAdmin() || isOwner(studentId));
 
         allow delete: if isSignedIn()
           && isValidId(studentId)
           && infoId == 'info'
-          && (isAdmin() || isOwner(studentId));
+          && (isManagerOrAdmin() || isOwner(studentId));
       }
     }
 
@@ -507,7 +515,7 @@ service cloud.firestore {
         && incoming().created_by == request.auth.uid
         && incoming().created_at == request.time
         && (
-          isAdmin()
+          isManagerOrAdmin()
           || (
             isOwner(facultyId)
             && (!('verification_status' in incoming()) || incoming().verification_status == 'pending')
@@ -521,7 +529,7 @@ service cloud.firestore {
         && incoming().created_at == existing().created_at
         && (
           (
-            isAdmin()
+            isManagerOrAdmin()
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'full_name',
               'designation',
@@ -557,6 +565,41 @@ service cloud.firestore {
 
       allow delete: if isSignedIn()
         && isValidId(facultyId)
+        && isManagerOrAdmin();
+    }
+
+    function isValidPendingRole(data) {
+      return data.keys().hasAll(['email', 'role', 'department', 'assigned_by', 'created_at'])
+        && data.keys().hasOnly(['email', 'role', 'department', 'assigned_by', 'assigned_by_email', 'created_at'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && isValidRole(data.role)
+        && isValidBspiDepartment(data.department)
+        && isValidId(data.assigned_by)
+        && (!('assigned_by_email' in data) || (data.assigned_by_email is string && data.assigned_by_email.size() <= 200))
+        && data.created_at is timestamp;
+    }
+
+    match /pending_roles/{inviteId} {
+      allow get: if isSignedIn() && isValidId(inviteId) && isAdmin();
+      allow list: if isSignedIn() && isAdmin();
+
+      allow create: if isSignedIn()
+        && isValidId(inviteId)
+        && isAdmin()
+        && isValidPendingRole(incoming())
+        && incoming().assigned_by == request.auth.uid
+        && incoming().created_at == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(inviteId)
+        && isAdmin()
+        && isValidPendingRole(incoming())
+        && incoming().assigned_by == existing().assigned_by
+        && incoming().created_at == existing().created_at
+        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'department']);
+
+      allow delete: if isSignedIn()
+        && isValidId(inviteId)
         && isAdmin();
     }
   }

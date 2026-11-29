@@ -414,7 +414,9 @@ export function LostFoundPanel({
         <div className="grid md:grid-cols-2 gap-4">
           {filteredItems.map((item) => {
             const canModify =
-              item.createdBy === profile.uid || profile.role === 'admin';
+              item.createdBy === profile.uid ||
+              profile.role === 'admin' ||
+              profile.role === 'manager';
             return (
               <article
                 key={item.id}

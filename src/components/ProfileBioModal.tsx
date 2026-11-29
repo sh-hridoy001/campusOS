@@ -297,7 +297,9 @@ export function ProfileBioModal({
             await setDoc(facultyRef, {
               ...payload,
               verification_status:
-                profile.role === 'teacher' || profile.role === 'admin'
+                profile.role === 'teacher' ||
+                profile.role === 'manager' ||
+                profile.role === 'admin'
                   ? 'verified'
                   : 'pending',
               created_by: profile.uid,

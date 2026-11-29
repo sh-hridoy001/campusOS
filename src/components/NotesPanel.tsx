@@ -568,6 +568,7 @@ export function NotesPanel({
                 const canDelete =
                   note.uploadedBy === profile.uid ||
                   profile.role === 'admin' ||
+                  profile.role === 'manager' ||
                   profile.role === 'teacher';
                 return (
                   <div

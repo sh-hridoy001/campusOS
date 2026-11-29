@@ -20,8 +20,8 @@
         },
         "role": {
           "type": "string",
-          "enum": ["student", "teacher", "admin"],
-          "description": "Academic role within CampusOS."
+          "enum": ["student", "teacher", "manager", "admin"],
+          "description": "Academic or management role within CampusOS."
         },
         "department": {
           "type": "string",
@@ -108,7 +108,7 @@
         },
         "author_role": {
           "type": "string",
-          "enum": ["student", "teacher", "admin"],
+          "enum": ["student", "teacher", "manager", "admin"],
           "description": "Denormalized author role."
         },
         "author_department": {
@@ -496,6 +496,56 @@
         "created_by",
         "created_at"
       ]
+    },
+    "PendingRole": {
+      "title": "PendingRole",
+      "description": "Pre-assigned role invitation stored by Super Admin for a user email before first sign-in.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Lowercase email address of the invited user."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["student", "teacher", "manager", "admin"],
+          "description": "Pre-assigned trusted role to apply on first sign-in."
+        },
+        "department": {
+          "type": "string",
+          "enum": [
+            "Computer Science & Technology",
+            "Electrical Technology",
+            "Mechanical Technology",
+            "Automobile Technology",
+            "Construction Technology",
+            "Civil (Wood) Technology"
+          ],
+          "description": "Assigned BSPI technology / department."
+        },
+        "assigned_by": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the Super Admin who created the invitation."
+        },
+        "assigned_by_email": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200,
+          "description": "Email of the Super Admin who created the invitation."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when invitation was created."
+        }
+      },
+      "required": ["email", "role", "department", "assigned_by", "created_at"]
     }
   },
   "firestore": {
@@ -503,25 +553,29 @@
       "schema": { "$ref": "#/entities/Profile" },
       "description": "User profiles keyed by Firebase Auth UID."
     },
+    "/pending_roles/{inviteId}": {
+      "schema": { "$ref": "#/entities/PendingRole" },
+      "description": "Pre-signup role invitations keyed by deterministic email hash ID, manageable only by Super Admins."
+    },
     "/notices/{noticeId}": {
       "schema": { "$ref": "#/entities/Notice" },
-      "description": "Official BSPI Kaptai notices readable by signed-in members and managed by teachers/admins."
+      "description": "Official BSPI Kaptai notices readable by signed-in members and managed by teachers, managers, or admins."
     },
     "/routines/{routineId}": {
       "schema": { "$ref": "#/entities/Routine" },
-      "description": "Department, shift, and semester class routine slots readable by signed-in members and managed by teachers/admins."
+      "description": "Department, shift, and semester class routine slots readable by signed-in members and managed by teachers, managers, or admins."
     },
     "/campus_students/{studentId}": {
       "schema": { "$ref": "#/entities/CampusStudent" },
-      "description": "Academic student directory readable by signed-in campus members and managed by verified admins or student owner."
+      "description": "Academic student directory readable by signed-in campus members and managed by verified admins, campus managers, or student owner."
     },
     "/campus_students/{studentId}/private/{infoId}": {
       "schema": { "$ref": "#/entities/StudentPrivateInfo" },
-      "description": "Private student PII subcollection readable only by admin, teacher, or the owning student."
+      "description": "Private student PII subcollection readable only by admin, campus manager, teacher, or the owning student."
     },
     "/campus_faculty/{facultyId}": {
       "schema": { "$ref": "#/entities/CampusFaculty" },
-      "description": "Campus faculty directory readable by signed-in campus members and managed by verified admins."
+      "description": "Campus faculty directory readable by signed-in campus members and managed by verified admins or campus managers."
     }
   }
 }

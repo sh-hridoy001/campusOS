@@ -20,6 +20,12 @@
   force = true
 
 [[redirects]]
+  from = "/api/set-role"
+  to = "/.netlify/functions/set-role"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/admin/set-role"
   to = "/.netlify/functions/admin-set-role"
   status = 200

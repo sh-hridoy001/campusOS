@@ -44,7 +44,11 @@ import {
   OperationType,
   timestampToIso,
 } from './lib/firebase';
-import { fetchLostFoundItems, fetchStudyNotes } from './lib/api';
+import {
+  claimPendingRole,
+  fetchLostFoundItems,
+  fetchStudyNotes,
+} from './lib/api';
 import { parseBspiDepartmentStrict } from './lib/bspiImport';
 import { compressProfileImage } from './lib/imageUtils';
 import { upsertStudentDirectoryRecord } from './lib/studentDirectory';
@@ -104,6 +108,9 @@ export function resolveTrustedRoleFromToken(
   if (isVerifiedBootstrappedAdmin || claims.role === 'admin') {
     return 'admin';
   }
+  if (claims.role === 'manager') {
+    return 'manager';
+  }
   if (claims.role === 'teacher') {
     return 'teacher';
   }
@@ -130,17 +137,27 @@ function getRoleNavItems(role: UserRole): NavItemConfig[] {
             section: 'management',
           },
         ]
-      : role === 'teacher'
+      : role === 'manager'
         ? [
             {
-              id: 'teacher-panel',
-              label: 'শিক্ষক প্যানেল',
-              shortLabel: 'শিক্ষক',
-              icon: GraduationCap,
+              id: 'admin-panel',
+              label: 'ম্যানেজার প্যানেল',
+              shortLabel: 'ম্যানেজার',
+              icon: ShieldCheck,
               section: 'management',
             },
           ]
-        : [];
+        : role === 'teacher'
+          ? [
+              {
+                id: 'teacher-panel',
+                label: 'শিক্ষক প্যানেল',
+                shortLabel: 'শিক্ষক',
+                icon: GraduationCap,
+                section: 'management',
+              },
+            ]
+          : [];
 
   return [
     ...managementItems,
@@ -211,7 +228,7 @@ function getRoleNavItems(role: UserRole): NavItemConfig[] {
 }
 
 function getMobileBottomTabs(role: UserRole): ActiveTab[] {
-  if (role === 'admin') {
+  if (role === 'admin' || role === 'manager') {
     return ['admin-panel', 'overview', 'student-directory', 'teacher-directory', 'notices'];
   }
   if (role === 'teacher') {
@@ -223,6 +240,7 @@ function getMobileBottomTabs(role: UserRole): ActiveTab[] {
 const ROLE_LABEL_BN: Record<UserRole, string> = {
   student: 'শিক্ষার্থী প্যানেল',
   teacher: 'শিক্ষক প্যানেল',
+  manager: 'ক্যাম্পাস ম্যানেজার',
   admin: 'অ্যাডমিন প্যানেল',
 };
 
@@ -331,6 +349,7 @@ export default function App() {
   const [onboardSaving, setOnboardSaving] = useState(false);
 
   const onboardingTimerRef = useRef<number | null>(null);
+  const claimedPendingUidRef = useRef<string | null>(null);
 
   useEffect(() => {
     const unsubscribe = onIdTokenChanged(auth, async (user) => {
@@ -339,6 +358,7 @@ export default function App() {
           window.clearTimeout(onboardingTimerRef.current);
           onboardingTimerRef.current = null;
         }
+        claimedPendingUidRef.current = null;
         setFirebaseUser(null);
         setAccessToken('');
         setTrustedRole('student');
@@ -359,7 +379,25 @@ export default function App() {
       }
 
       try {
-        const tokenResult = await user.getIdTokenResult();
+        let tokenResult = await user.getIdTokenResult();
+        if (
+          user.emailVerified &&
+          claimedPendingUidRef.current !== user.uid &&
+          resolveTrustedRoleFromToken(
+            user,
+            tokenResult.claims as Record<string, unknown>,
+          ) !== 'admin'
+        ) {
+          claimedPendingUidRef.current = user.uid;
+          try {
+            const claimRes = await claimPendingRole(tokenResult.token);
+            if (claimRes.claimed) {
+              tokenResult = await user.getIdTokenResult(true);
+            }
+          } catch {
+            // Gracefully ignore claim errors so sign-in continues
+          }
+        }
         setAccessToken(tokenResult.token);
         setTrustedRole(
           resolveTrustedRoleFromToken(
@@ -574,7 +612,9 @@ export default function App() {
             created_by: String(data.created_by ?? ''),
             author_name: String(data.author_name ?? 'BSPI Administration'),
             author_role:
-              data.author_role === 'teacher' || data.author_role === 'admin'
+              data.author_role === 'teacher' ||
+              data.author_role === 'manager' ||
+              data.author_role === 'admin'
                 ? data.author_role
                 : 'teacher',
             author_department: String(
@@ -761,7 +801,9 @@ export default function App() {
               uid: String(data.uid ?? d.id),
               full_name: String(data.full_name ?? 'BSPI Member'),
               role:
-                data.role === 'teacher' || data.role === 'admin'
+                data.role === 'teacher' ||
+                data.role === 'manager' ||
+                data.role === 'admin'
                   ? data.role
                   : 'student',
               department: parseBspiDepartmentStrict(rawDept).value ?? rawDept,
@@ -1216,7 +1258,11 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (activeTab === 'admin-panel' && trustedRole !== 'admin') {
+    if (
+      activeTab === 'admin-panel' &&
+      trustedRole !== 'admin' &&
+      trustedRole !== 'manager'
+    ) {
       setActiveTab('overview');
     } else if (activeTab === 'teacher-panel' && trustedRole !== 'teacher') {
       setActiveTab('overview');
@@ -2193,7 +2239,8 @@ export default function App() {
                   />
                 )}
 
-                {activeTab === 'admin-panel' && trustedRole === 'admin' && (
+                {activeTab === 'admin-panel' &&
+                  (trustedRole === 'admin' || trustedRole === 'manager') && (
                   <AdminPanel
                     profile={profile}
                     accessToken={accessToken}

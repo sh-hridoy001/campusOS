@@ -117,14 +117,18 @@ export function TeacherDirectoryPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {profile.role === 'admin' && (
+          {(profile.role === 'admin' || profile.role === 'manager') && (
             <button
               type="button"
               onClick={() => onNavigate('admin-panel')}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
-              <span>অ্যাডমিন ম্যানেজমেন্ট</span>
+              <span>
+                {profile.role === 'admin'
+                  ? 'অ্যাডমিন ম্যানেজমেন্ট'
+                  : 'ম্যানেজার কন্ট্রোল'}
+              </span>
             </button>
           )}
           <button

@@ -1,4 +1,14 @@
-export type UserRole = 'student' | 'teacher' | 'admin';
+export type UserRole = 'student' | 'teacher' | 'manager' | 'admin';
+
+export interface PendingRoleInvite {
+  id: string;
+  email: string;
+  role: UserRole;
+  department: BspiDepartmentName;
+  assigned_by: string;
+  assigned_by_email?: string;
+  created_at?: string;
+}
 
 export const BSPI_DEPARTMENTS = [
   'Computer Science & Technology',

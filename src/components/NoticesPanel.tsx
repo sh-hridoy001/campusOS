@@ -78,7 +78,10 @@ export function NoticesPanel({
   const [summaries, setSummaries] = useState<Record<string, NoticeSummary>>({});
   const [error, setError] = useState<string | null>(null);
 
-  const canPublish = profile.role === 'teacher' || profile.role === 'admin';
+  const canPublish =
+    profile.role === 'teacher' ||
+    profile.role === 'manager' ||
+    profile.role === 'admin';
   const bookmarkedIds = useMemo(
     () => new Set(profile.bookmarked_notices ?? []),
     [profile.bookmarked_notices],
@@ -630,6 +633,7 @@ export function NoticesPanel({
             const isExpanded = Boolean(expandedIds[notice.id]);
             const canDelete =
               profile.role === 'admin' ||
+              profile.role === 'manager' ||
               (profile.role === 'teacher' && notice.created_by === profile.uid);
 
             return (

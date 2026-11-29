@@ -123,6 +123,7 @@ export function BioDataModal({
   const canViewStudentPII =
     isStudent &&
     (viewerRole === 'admin' ||
+      viewerRole === 'manager' ||
       viewerRole === 'teacher' ||
       studentId === viewerUid);
 

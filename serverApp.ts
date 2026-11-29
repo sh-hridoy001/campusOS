@@ -9,7 +9,7 @@ import crypto from 'crypto';
 import { GoogleGenAI, Type } from '@google/genai';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
-import { getFirestore } from 'firebase-admin/firestore';
+import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import {
   CAMPUS_LINKS,
   formatCampusKnowledgeForAI,
@@ -105,15 +105,37 @@ const storedNotes: StoredNote[] = [];
 const lostFoundItems: LostFoundItem[] = [];
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'sazzadhossainhridoy961@gmail.com';
-export type TrustedRole = 'student' | 'teacher' | 'admin';
+export type TrustedRole = 'student' | 'teacher' | 'manager' | 'admin';
 
-const ALLOWED_TRUSTED_ROLES: readonly TrustedRole[] = ['student', 'teacher', 'admin'];
+const ALLOWED_TRUSTED_ROLES: readonly TrustedRole[] = [
+  'student',
+  'teacher',
+  'manager',
+  'admin',
+];
+
+export const BSPI_DEPARTMENTS_LIST = [
+  'Computer Science & Technology',
+  'Electrical Technology',
+  'Mechanical Technology',
+  'Automobile Technology',
+  'Construction Technology',
+  'Civil (Wood) Technology',
+] as const;
 
 export interface AdminUserRecord {
   uid: string;
   email?: string;
   emailVerified?: boolean;
   customClaims?: Record<string, unknown>;
+}
+
+export interface PendingRoleRecord {
+  email: string;
+  role: TrustedRole;
+  department: string;
+  assigned_by: string;
+  assigned_by_email?: string;
 }
 
 export interface ServerDeps {
@@ -124,11 +146,29 @@ export interface ServerDeps {
     uid: string,
     claims: Record<string, unknown> | null,
   ) => Promise<void>;
-  syncProfileRole?: (uid: string, role: TrustedRole) => Promise<boolean>;
+  syncProfileRole?: (
+    uid: string,
+    role: TrustedRole,
+    department?: string,
+  ) => Promise<boolean>;
+  savePendingRole?: (record: PendingRoleRecord) => Promise<void>;
+  consumePendingRole?: (email: string) => Promise<PendingRoleRecord | null>;
+  ensureUserProfile?: (
+    user: DecodedIdToken,
+    role: TrustedRole,
+    department?: string,
+  ) => Promise<boolean>;
 }
 
 interface AuthenticatedRequest extends Request {
   authUser?: DecodedIdToken;
+}
+
+export function getPendingRoleDocId(email: string): string {
+  return crypto
+    .createHash('sha256')
+    .update(email.trim().toLowerCase())
+    .digest('hex');
 }
 
 export function isBootstrappedAdmin(user: DecodedIdToken): boolean {
@@ -142,6 +182,9 @@ export function getTrustedRole(user: DecodedIdToken): TrustedRole {
   if (isBootstrappedAdmin(user) || user.role === 'admin') {
     return 'admin';
   }
+  if (user.role === 'manager') {
+    return 'manager';
+  }
   if (user.role === 'teacher') {
     return 'teacher';
   }
@@ -150,6 +193,11 @@ export function getTrustedRole(user: DecodedIdToken): TrustedRole {
 
 export function isAdminUser(user: DecodedIdToken): boolean {
   return getTrustedRole(user) === 'admin';
+}
+
+export function isModeratorOrAdmin(user: DecodedIdToken): boolean {
+  const role = getTrustedRole(user);
+  return role === 'admin' || role === 'manager';
 }
 
 const BUSY_ERROR_BANGLA =
@@ -597,18 +645,166 @@ Source Priority & Honesty Rules:
   }
 }
 
+async function defaultSyncProfileRole(
+  uid: string,
+  role: TrustedRole,
+  department?: string,
+): Promise<boolean> {
+  try {
+    const docRef = adminDb.collection('profiles').doc(uid);
+    const snap = await docRef.get();
+    if (!snap.exists) {
+      return false;
+    }
+    const updatePayload: Record<string, unknown> = { role };
+    if (department) {
+      updatePayload.department = department;
+    }
+    await docRef.update(updatePayload);
+    return true;
+  } catch (err) {
+    console.warn('Could not sync Firestore profile role display field:', err);
+    return false;
+  }
+}
+
+async function defaultSavePendingRole(record: PendingRoleRecord): Promise<void> {
+  const cleanEmail = record.email.trim().toLowerCase();
+  const docId = getPendingRoleDocId(cleanEmail);
+  await adminDb.collection('pending_roles').doc(docId).set({
+    email: cleanEmail,
+    role: record.role,
+    department: record.department,
+    assigned_by: record.assigned_by,
+    assigned_by_email: (record.assigned_by_email || '').slice(0, 200),
+    created_at: FieldValue.serverTimestamp(),
+  });
+}
+
+async function defaultConsumePendingRole(
+  email: string,
+): Promise<PendingRoleRecord | null> {
+  const cleanEmail = email.trim().toLowerCase();
+  const docId = getPendingRoleDocId(cleanEmail);
+  const byIdRef = adminDb.collection('pending_roles').doc(docId);
+  const byIdSnap = await byIdRef.get();
+  if (byIdSnap.exists) {
+    const data = byIdSnap.data() ?? {};
+    await byIdRef.delete();
+    if (
+      typeof data.role === 'string' &&
+      ALLOWED_TRUSTED_ROLES.includes(data.role as TrustedRole)
+    ) {
+      return {
+        email: cleanEmail,
+        role: data.role as TrustedRole,
+        department:
+          typeof data.department === 'string' &&
+          (BSPI_DEPARTMENTS_LIST as readonly string[]).includes(data.department)
+            ? data.department
+            : BSPI_DEPARTMENTS_LIST[0],
+        assigned_by: String(data.assigned_by ?? ''),
+        assigned_by_email:
+          typeof data.assigned_by_email === 'string'
+            ? data.assigned_by_email
+            : undefined,
+      };
+    }
+    return null;
+  }
+
+  const querySnap = await adminDb
+    .collection('pending_roles')
+    .where('email', '==', cleanEmail)
+    .limit(1)
+    .get();
+  if (querySnap.empty) {
+    return null;
+  }
+  const docSnap = querySnap.docs[0];
+  const data = docSnap.data() ?? {};
+  await docSnap.ref.delete();
+  if (
+    typeof data.role === 'string' &&
+    ALLOWED_TRUSTED_ROLES.includes(data.role as TrustedRole)
+  ) {
+    return {
+      email: cleanEmail,
+      role: data.role as TrustedRole,
+      department:
+        typeof data.department === 'string' &&
+        (BSPI_DEPARTMENTS_LIST as readonly string[]).includes(data.department)
+          ? data.department
+          : BSPI_DEPARTMENTS_LIST[0],
+      assigned_by: String(data.assigned_by ?? ''),
+      assigned_by_email:
+        typeof data.assigned_by_email === 'string'
+          ? data.assigned_by_email
+          : undefined,
+    };
+  }
+  return null;
+}
+
+async function defaultEnsureUserProfile(
+  user: DecodedIdToken,
+  role: TrustedRole,
+  department?: string,
+): Promise<boolean> {
+  try {
+    const docRef = adminDb.collection('profiles').doc(user.uid);
+    const snap = await docRef.get();
+    const validDept =
+      department &&
+      (BSPI_DEPARTMENTS_LIST as readonly string[]).includes(department)
+        ? department
+        : BSPI_DEPARTMENTS_LIST[0];
+    if (snap.exists) {
+      const updatePayload: Record<string, unknown> = { role };
+      if (department) {
+        updatePayload.department = validDept;
+      }
+      await docRef.update(updatePayload);
+      return true;
+    }
+    const cleanEmail = (user.email || `${user.uid}@campus.local`).slice(0, 200);
+    const displayName =
+      (typeof user.name === 'string' && user.name.trim()) ||
+      cleanEmail.split('@')[0] ||
+      'BSPI Member';
+    await docRef.set({
+      uid: user.uid,
+      full_name: displayName.slice(0, 120),
+      role,
+      department: validDept,
+      email: cleanEmail,
+      bookmarked_notices: [],
+      created_at: FieldValue.serverTimestamp(),
+    });
+    return true;
+  } catch (err) {
+    console.warn('Could not create/sync invited user profile:', err);
+    return false;
+  }
+}
+
 export async function executeAdminSetRole(
   caller: DecodedIdToken,
   rawBody: unknown,
   deps: Pick<
     ServerDeps,
-    'getUser' | 'getUserByEmail' | 'setCustomUserClaims' | 'syncProfileRole'
+    | 'getUser'
+    | 'getUserByEmail'
+    | 'setCustomUserClaims'
+    | 'syncProfileRole'
+    | 'savePendingRole'
+    | 'consumePendingRole'
   > = {},
 ): Promise<HandlerResult> {
   if (!isAdminUser(caller)) {
     return {
       status: 403,
-      body: { error: 'Administrator privileges are required.' },
+      body: { error: 'Super Admin privileges are required.' },
     };
   }
 
@@ -619,27 +815,15 @@ export async function executeAdminSetRole(
     deps.setCustomUserClaims ??
     ((uid: string, claims: Record<string, unknown> | null) =>
       adminAuth.setCustomUserClaims(uid, claims));
-  const syncProfileRole =
-    deps.syncProfileRole ??
-    (async (uid: string, role: TrustedRole): Promise<boolean> => {
-      try {
-        const docRef = adminDb.collection('profiles').doc(uid);
-        const snap = await docRef.get();
-        if (!snap.exists) {
-          return false;
-        }
-        await docRef.update({ role });
-        return true;
-      } catch (err) {
-        console.warn('Could not sync Firestore profile role display field:', err);
-        return false;
-      }
-    });
+  const syncProfileRole = deps.syncProfileRole ?? defaultSyncProfileRole;
+  const savePendingRole = deps.savePendingRole ?? defaultSavePendingRole;
+  const consumePendingRole = deps.consumePendingRole;
 
-  const { uid, email, role } = (rawBody ?? {}) as {
+  const { uid, email, role, department } = (rawBody ?? {}) as {
     uid?: unknown;
     email?: unknown;
     role?: unknown;
+    department?: unknown;
   };
 
   if (
@@ -648,10 +832,22 @@ export async function executeAdminSetRole(
   ) {
     return {
       status: 400,
-      body: { error: 'Role must be student, teacher, or admin.' },
+      body: { error: 'Role must be student, teacher, manager, or admin.' },
     };
   }
   const nextRole = role as TrustedRole;
+
+  let validDepartment: string | undefined;
+  if (typeof department === 'string' && department.trim() !== '') {
+    const trimmedDept = department.trim();
+    if (!(BSPI_DEPARTMENTS_LIST as readonly string[]).includes(trimmedDept)) {
+      return {
+        status: 400,
+        body: { error: 'Department must be one of the 6 BSPI technologies.' },
+      };
+    }
+    validDepartment = trimmedDept;
+  }
 
   const targetUid = typeof uid === 'string' ? uid.trim() : '';
   const targetEmail =
@@ -660,6 +856,23 @@ export async function executeAdminSetRole(
     return {
       status: 400,
       body: { error: 'Target user uid or email is required.' },
+    };
+  }
+
+  if (
+    (targetUid && targetUid === caller.uid) ||
+    (caller.email && targetEmail && targetEmail === caller.email.toLowerCase())
+  ) {
+    return {
+      status: 403,
+      body: { error: 'Users cannot modify their own role or privilege claims.' },
+    };
+  }
+
+  if (targetEmail === BOOTSTRAPPED_ADMIN_EMAIL && nextRole !== 'admin') {
+    return {
+      status: 403,
+      body: { error: 'The bootstrapped administrator account cannot be demoted.' },
     };
   }
 
@@ -672,6 +885,39 @@ export async function executeAdminSetRole(
     const code =
       err && typeof err === 'object' ? (err as { code?: unknown }).code : undefined;
     if (code === 'auth/user-not-found') {
+      const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!targetUid && targetEmail && emailPattern.test(targetEmail)) {
+        const assignedDept = validDepartment ?? BSPI_DEPARTMENTS_LIST[0];
+        try {
+          await savePendingRole({
+            email: targetEmail,
+            role: nextRole,
+            department: assignedDept,
+            assigned_by: caller.uid,
+            assigned_by_email: (caller.email || '').toLowerCase(),
+          });
+          return {
+            status: 200,
+            body: {
+              uid: null,
+              email: targetEmail,
+              role: nextRole,
+              department: assignedDept,
+              pending: true,
+              profileSynced: false,
+            },
+          };
+        } catch (pendingErr) {
+          console.error('Failed to save pending role invitation:', pendingErr);
+          return {
+            status: 500,
+            body: {
+              error:
+                'Failed to save pending role invitation. Verify Firebase Admin SDK IAM permissions.',
+            },
+          };
+        }
+      }
       return {
         status: 404,
         body: { error: 'Target user account was not found.' },
@@ -721,14 +967,119 @@ export async function executeAdminSetRole(
     };
   }
 
-  const profileSynced = await syncProfileRole(targetUser.uid, nextRole);
+  const resolvedEmail = (targetUser.email || targetEmail).trim().toLowerCase();
+  if (resolvedEmail) {
+    if (consumePendingRole) {
+      await consumePendingRole(resolvedEmail).catch(() => null);
+    } else if (!deps.savePendingRole) {
+      await defaultConsumePendingRole(resolvedEmail).catch(() => null);
+    }
+  }
+
+  const profileSynced = await syncProfileRole(
+    targetUser.uid,
+    nextRole,
+    validDepartment,
+  );
   return {
     status: 200,
     body: {
       uid: targetUser.uid,
-      email: targetUser.email ?? null,
+      email: targetUser.email ?? (targetEmail || null),
       role: nextRole,
+      department: validDepartment ?? null,
+      pending: false,
       profileSynced,
+    },
+  };
+}
+
+export const executeSetRole = executeAdminSetRole;
+
+export async function executeClaimPendingRole(
+  caller: DecodedIdToken,
+  deps: Pick<
+    ServerDeps,
+    | 'getUser'
+    | 'setCustomUserClaims'
+    | 'consumePendingRole'
+    | 'ensureUserProfile'
+  > = {},
+): Promise<HandlerResult> {
+  const cleanEmail = (caller.email || '').trim().toLowerCase();
+  if (!cleanEmail || caller.email_verified !== true) {
+    return {
+      status: 200,
+      body: { claimed: false, reason: 'unverified_email' },
+    };
+  }
+
+  const consumePendingRole =
+    deps.consumePendingRole ?? defaultConsumePendingRole;
+  const getUser = deps.getUser ?? ((uid: string) => adminAuth.getUser(uid));
+  const setCustomUserClaims =
+    deps.setCustomUserClaims ??
+    ((uid: string, claims: Record<string, unknown> | null) =>
+      adminAuth.setCustomUserClaims(uid, claims));
+  const ensureUserProfile =
+    deps.ensureUserProfile ?? defaultEnsureUserProfile;
+
+  let pending: PendingRoleRecord | null;
+  try {
+    pending = await consumePendingRole(cleanEmail);
+  } catch (err) {
+    console.warn('Could not look up pending role invitation:', err);
+    return {
+      status: 200,
+      body: { claimed: false },
+    };
+  }
+
+  if (!pending) {
+    return {
+      status: 200,
+      body: { claimed: false },
+    };
+  }
+
+  const effectiveRole: TrustedRole = isBootstrappedAdmin(caller)
+    ? 'admin'
+    : pending.role;
+
+  let existingClaims: Record<string, unknown> = {};
+  try {
+    const userRecord = await getUser(caller.uid);
+    existingClaims = userRecord.customClaims ?? {};
+  } catch {
+    existingClaims = {};
+  }
+
+  try {
+    await setCustomUserClaims(caller.uid, {
+      ...existingClaims,
+      role: effectiveRole,
+    });
+  } catch (err) {
+    console.error('Failed to claim pending role custom claims:', err);
+    return {
+      status: 500,
+      body: { error: 'Failed to apply invited role claims.' },
+    };
+  }
+
+  const profileReady = await ensureUserProfile(
+    caller,
+    effectiveRole,
+    pending.department,
+  );
+
+  return {
+    status: 200,
+    body: {
+      claimed: true,
+      role: effectiveRole,
+      department: pending.department,
+      profileReady,
     },
   };
 }
@@ -744,22 +1095,12 @@ export function createExpressApp(deps: ServerDeps = {}) {
     deps.setCustomUserClaims ??
     ((uid: string, claims: Record<string, unknown> | null) =>
       adminAuth.setCustomUserClaims(uid, claims));
-  const syncProfileRole =
-    deps.syncProfileRole ??
-    (async (uid: string, role: TrustedRole): Promise<boolean> => {
-      try {
-        const docRef = adminDb.collection('profiles').doc(uid);
-        const snap = await docRef.get();
-        if (!snap.exists) {
-          return false;
-        }
-        await docRef.update({ role });
-        return true;
-      } catch (err) {
-        console.warn('Could not sync Firestore profile role display field:', err);
-        return false;
-      }
-    });
+  const syncProfileRole = deps.syncProfileRole ?? defaultSyncProfileRole;
+  const savePendingRole = deps.savePendingRole ?? defaultSavePendingRole;
+  const consumePendingRole =
+    deps.consumePendingRole ?? defaultConsumePendingRole;
+  const ensureUserProfile =
+    deps.ensureUserProfile ?? defaultEnsureUserProfile;
 
   async function requireFirebaseAuth(
     req: AuthenticatedRequest,
@@ -807,17 +1148,39 @@ export function createExpressApp(deps: ServerDeps = {}) {
     res.json({ ok: true });
   });
 
-  // 0. Trusted Role Management (Admin Custom Claims)
+  // 0. Trusted Role Management (Super Admin Custom Claims + Pre-Signup Pending Roles)
+  const handleSetRoleRoute = async (
+    req: AuthenticatedRequest,
+    res: Response,
+  ) => {
+    const result = await executeAdminSetRole(req.authUser!, req.body, {
+      getUser,
+      getUserByEmail,
+      setCustomUserClaims,
+      syncProfileRole,
+      savePendingRole,
+      consumePendingRole,
+    });
+    res.status(result.status).json(result.body);
+  };
+
+  app.post('/api/set-role', requireFirebaseAuth, requireAdmin, handleSetRoleRoute);
   app.post(
     '/api/admin/set-role',
     requireFirebaseAuth,
     requireAdmin,
+    handleSetRoleRoute,
+  );
+
+  app.post(
+    '/api/auth/claim-pending-role',
+    requireFirebaseAuth,
     async (req: AuthenticatedRequest, res: Response) => {
-      const result = await executeAdminSetRole(req.authUser!, req.body, {
+      const result = await executeClaimPendingRole(req.authUser!, {
         getUser,
-        getUserByEmail,
         setCustomUserClaims,
-        syncProfileRole,
+        consumePendingRole,
+        ensureUserProfile,
       });
       res.status(result.status).json(result.body);
     },
@@ -943,7 +1306,7 @@ export function createExpressApp(deps: ServerDeps = {}) {
         return;
       }
       const note = storedNotes[idx];
-      if (note.uploadedBy !== req.authUser!.uid && !isAdminUser(req.authUser!)) {
+      if (note.uploadedBy !== req.authUser!.uid && !isModeratorOrAdmin(req.authUser!)) {
         res.status(403).json({ error: 'You do not have permission to delete this note.' });
         return;
       }
@@ -1075,8 +1438,8 @@ export function createExpressApp(deps: ServerDeps = {}) {
         res.status(404).json({ error: 'Item not found.' });
         return;
       }
-      if (item.createdBy !== req.authUser!.uid && !isAdminUser(req.authUser!)) {
-        res.status(403).json({ error: 'Only the reporter or an admin can update this item.' });
+      if (item.createdBy !== req.authUser!.uid && !isModeratorOrAdmin(req.authUser!)) {
+        res.status(403).json({ error: 'Only the reporter, campus manager, or admin can update this item.' });
         return;
       }
       const { status } = req.body ?? {};
@@ -1099,8 +1462,8 @@ export function createExpressApp(deps: ServerDeps = {}) {
         return;
       }
       const item = lostFoundItems[idx];
-      if (item.createdBy !== req.authUser!.uid && !isAdminUser(req.authUser!)) {
-        res.status(403).json({ error: 'Only the reporter or an admin can delete this item.' });
+      if (item.createdBy !== req.authUser!.uid && !isModeratorOrAdmin(req.authUser!)) {
+        res.status(403).json({ error: 'Only the reporter, campus manager, or admin can delete this item.' });
         return;
       }
       lostFoundItems.splice(idx, 1);

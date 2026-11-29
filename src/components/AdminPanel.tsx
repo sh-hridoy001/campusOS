@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -7,11 +7,14 @@ import {
   CalendarDays,
   Camera,
   CheckCircle2,
+  Clock,
   Download,
   Eye,
   FileSpreadsheet,
   GraduationCap,
+  Lock,
   Megaphone,
+  PackageSearch,
   Pencil,
   Plus,
   RotateCcw,
@@ -29,6 +32,9 @@ import {
   collection,
   deleteDoc,
   doc,
+  onSnapshot,
+  orderBy,
+  query,
   serverTimestamp,
   updateDoc,
   writeBatch,
@@ -38,6 +44,7 @@ import {
   formatFirebaseError,
   handleFirestoreError,
   OperationType,
+  timestampToIso,
 } from '../lib/firebase';
 import { assignUserRole } from '../lib/api';
 import {
@@ -69,6 +76,7 @@ import {
   type ClassRoutine,
   type FacultyShiftType,
   type Notice,
+  type PendingRoleInvite,
   type SemesterType,
   type ShiftType,
   type UserProfile,
@@ -111,9 +119,10 @@ const SHIFT_BN: Record<string, string> = {
 };
 
 const ROLE_BN: Record<UserRole, string> = {
-  student: 'শিক্ষার্থী (Student)',
+  admin: 'সুপার অ্যাডমিন (Admin)',
+  manager: 'ক্যাম্পাস ম্যানেজার (Manager)',
   teacher: 'শিক্ষক (Teacher)',
-  admin: 'অ্যাডমিন (Admin)',
+  student: 'শিক্ষার্থী (Student)',
 };
 
 export function AdminPanel({
@@ -128,6 +137,7 @@ export function AdminPanel({
   onSelectBioTarget,
 }: AdminPanelProps) {
   const { showToast } = useToast();
+  const isSuperAdmin = profile.role === 'admin';
   const [subTab, setSubTab] = useState<AdminSubTab>('overview');
   const [panelError, setPanelError] = useState<string | null>(null);
 
@@ -182,14 +192,76 @@ export function AdminPanel({
   const [facBio, setFacBio] = useState('');
   const [facPhotoUrl, setFacPhotoUrl] = useState('');
 
-  // Role Management state
+  // Role Management state (Super Admin only)
   const [roleTargetInput, setRoleTargetInput] = useState('');
-  const [roleTargetValue, setRoleTargetValue] = useState<UserRole>('teacher');
+  const [roleTargetValue, setRoleTargetValue] = useState<UserRole>('manager');
+  const [roleDeptValue, setRoleDeptValue] = useState<BspiDepartmentName>(
+    BSPI_DEPARTMENTS[0],
+  );
+  const [roleFilterTab, setRoleFilterTab] = useState<'all' | UserRole>('all');
   const [roleSearch, setRoleSearch] = useState('');
   const [updatingRoleFor, setUpdatingRoleFor] = useState<string | null>(null);
   const [rowSelectedRoles, setRowSelectedRoles] = useState<
     Record<string, UserRole>
   >({});
+  const [pendingInvites, setPendingInvites] = useState<PendingRoleInvite[]>([]);
+  const [revokingInviteId, setRevokingInviteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isSuperAdmin && subTab === 'roles') {
+      setSubTab('overview');
+    }
+  }, [isSuperAdmin, subTab]);
+
+  useEffect(() => {
+    if (!isSuperAdmin) {
+      setPendingInvites([]);
+      return;
+    }
+    const q = query(
+      collection(db, 'pending_roles'),
+      orderBy('created_at', 'desc'),
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const list: PendingRoleInvite[] = snap.docs.map((d) => {
+          const data = d.data();
+          const rawRole = String(data.role ?? 'manager');
+          const role: UserRole =
+            rawRole === 'admin' ||
+            rawRole === 'manager' ||
+            rawRole === 'teacher' ||
+            rawRole === 'student'
+              ? rawRole
+              : 'manager';
+          const rawDept = String(data.department ?? BSPI_DEPARTMENTS[0]);
+          const department = (
+            (BSPI_DEPARTMENTS as readonly string[]).includes(rawDept)
+              ? rawDept
+              : BSPI_DEPARTMENTS[0]
+          ) as BspiDepartmentName;
+          return {
+            id: d.id,
+            email: String(data.email ?? ''),
+            role,
+            department,
+            assigned_by: String(data.assigned_by ?? ''),
+            assigned_by_email:
+              typeof data.assigned_by_email === 'string'
+                ? data.assigned_by_email
+                : undefined,
+            created_at: timestampToIso(data.created_at),
+          };
+        });
+        setPendingInvites(list);
+      },
+      () => {
+        // Ignore transient permission errors
+      },
+    );
+    return () => unsub();
+  }, [isSuperAdmin]);
 
   // Bulk Data Import Center state
   const [importKind, setImportKind] = useState<ImportEntityKind>('students');
@@ -247,6 +319,7 @@ export function AdminPanel({
     const urgentNotices = notices.filter((n) => n.is_urgent).length;
     const roleCounts = {
       admin: directoryProfiles.filter((p) => p.role === 'admin').length,
+      manager: directoryProfiles.filter((p) => p.role === 'manager').length,
       teacher: directoryProfiles.filter((p) => p.role === 'teacher').length,
       student: directoryProfiles.filter((p) => p.role === 'student').length,
     };
@@ -337,6 +410,9 @@ export function AdminPanel({
     const q = roleSearch.trim().toLowerCase();
     return directoryProfiles
       .filter((member) => {
+        if (roleFilterTab !== 'all' && member.role !== roleFilterTab) {
+          return false;
+        }
         if (!q) return true;
         return (
           member.full_name.toLowerCase().includes(q) ||
@@ -346,11 +422,16 @@ export function AdminPanel({
         );
       })
       .sort((a, b) => {
-        const order: Record<UserRole, number> = { admin: 0, teacher: 1, student: 2 };
+        const order: Record<UserRole, number> = {
+          admin: 0,
+          manager: 1,
+          teacher: 2,
+          student: 3,
+        };
         if (order[a.role] !== order[b.role]) return order[a.role] - order[b.role];
         return a.full_name.localeCompare(b.full_name);
       });
-  }, [directoryProfiles, roleSearch]);
+  }, [directoryProfiles, roleFilterTab, roleSearch]);
 
   function resetStudentForm() {
     activeEditStudentRef.current = null;
@@ -669,9 +750,22 @@ export function AdminPanel({
   }
 
   async function handleAssignRole(
-    target: { uid?: string; email?: string; label?: string },
+    target: { uid?: string; email?: string; label?: string; department?: string },
     role: UserRole,
   ) {
+    if (!isSuperAdmin) return;
+    if (
+      target.uid === profile.uid ||
+      target.email?.toLowerCase() === profile.email.toLowerCase() ||
+      target.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL
+    ) {
+      const msg =
+        'সুরক্ষার কারণে নিজের অথবা মূল সুপার অ্যাডমিনের রোল পরিবর্তন করা যাবে না।';
+      setPanelError(msg);
+      showToast({ type: 'error', title: 'রোল পরিবর্তন সুরক্ষিত', description: msg });
+      return;
+    }
+
     const actionKey = target.uid || target.email || 'manual';
     setUpdatingRoleFor(actionKey);
     setPanelError(null);
@@ -680,12 +774,21 @@ export function AdminPanel({
         uid: target.uid,
         email: target.email,
         role,
+        department: target.department,
       });
-      showToast({
-        type: 'success',
-        title: 'ইউজারের রোল আপডেট হয়েছে',
-        description: `${res.email || res.uid} → ${ROLE_BN[res.role]}। নতুন রোল কার্যকর হতে ওই ইউজারকে রিলোড বা পুনরায় সাইন-ইন করতে হবে।`,
-      });
+      if (res.pending) {
+        showToast({
+          type: 'info',
+          title: 'প্রি-সাইনআপ রোল আমন্ত্রণ সেভ হয়েছে',
+          description: `${res.email} প্রথমবার ভেরিফায়েড সাইন-ইন করলে স্বয়ংক্রিয়ভাবে ${ROLE_BN[res.role]} অ্যাক্সেস পাবেন।`,
+        });
+      } else {
+        showToast({
+          type: 'success',
+          title: 'ইউজারের রোল আপডেট হয়েছে',
+          description: `${res.email || res.uid} → ${ROLE_BN[res.role]}। নতুন রোল কার্যকর হতে ওই ইউজারকে রিলোড বা পুনরায় সাইন-ইন করতে হবে।`,
+        });
+      }
       if (!target.uid) {
         setRoleTargetInput('');
       }
@@ -708,9 +811,47 @@ export function AdminPanel({
     const cleaned = roleTargetInput.trim();
     if (!cleaned) return;
     if (cleaned.includes('@')) {
-      await handleAssignRole({ email: cleaned }, roleTargetValue);
+      await handleAssignRole(
+        { email: cleaned, department: roleDeptValue },
+        roleTargetValue,
+      );
     } else {
-      await handleAssignRole({ uid: cleaned }, roleTargetValue);
+      await handleAssignRole(
+        { uid: cleaned, department: roleDeptValue },
+        roleTargetValue,
+      );
+    }
+  }
+
+  async function handleRevokePendingInvite(invite: PendingRoleInvite) {
+    if (!isSuperAdmin) return;
+    setRevokingInviteId(invite.id);
+    setPanelError(null);
+    try {
+      try {
+        await deleteDoc(doc(db, 'pending_roles', invite.id));
+      } catch (firestoreErr) {
+        handleFirestoreError(
+          firestoreErr,
+          OperationType.DELETE,
+          `pending_roles/${invite.id}`,
+        );
+      }
+      showToast({
+        type: 'info',
+        title: 'পেন্ডিং রোল আমন্ত্রণ বাতিল হয়েছে',
+        description: invite.email,
+      });
+    } catch (err) {
+      const msg = formatFirebaseError(err);
+      setPanelError(msg);
+      showToast({
+        type: 'error',
+        title: 'বাতিল করতে ব্যর্থ',
+        description: msg,
+      });
+    } finally {
+      setRevokingInviteId(null);
     }
   }
 
@@ -942,13 +1083,19 @@ export function AdminPanel({
       <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-4 pb-5 border-b border-slate-200/80">
         <div className="min-w-0 flex-1">
           <p className="text-xs font-medium text-slate-500">
-            অ্যাডমিন কন্ট্রোল সেন্টার · {BSPI_INSTITUTE.fullNameBn}
+            {isSuperAdmin
+              ? `সুপার অ্যাডমিন কন্ট্রোল সেন্টার · ${BSPI_INSTITUTE.fullNameBn}`
+              : `ক্যাম্পাস ম্যানেজার প্যানেল · ${BSPI_INSTITUTE.fullNameBn}`}
           </p>
           <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-            ক্যাম্পাস কন্ট্রোল ড্যাশবোর্ড
+            {isSuperAdmin
+              ? 'ক্যাম্পাস কন্ট্রোল ড্যাশবোর্ড'
+              : 'ক্যাম্পাস অপারেশন ড্যাশবোর্ড'}
           </h1>
           <p className="mt-1 text-sm text-slate-600 max-w-2xl">
-            শিক্ষার্থী ও শিক্ষকদের পূর্ণ ডাটাবেজ, নিরাপদ ইউজার রোল কন্ট্রোল, নোটিশ-রুটিন এবং বাল্ক ইম্পোর্ট পরিচালনা করুন।
+            {isSuperAdmin
+              ? 'শিক্ষার্থী ও শিক্ষকদের পূর্ণ ডাটাবেজ, ৪-স্তরের নিরাপদ রোল ও অ্যাক্সেস কন্ট্রোল, নোটিশ-রুটিন এবং বাল্ক ইম্পোর্ট পরিচালনা করুন।'
+              : 'শিক্ষার্থী ও শিক্ষকদের ডাটাবেজ, নোটিশ-রুটিন, হারানো-পাওয়া মডারেশন এবং বাল্ক ইম্পোর্ট পরিচালনা করুন।'}
           </p>
         </div>
 
@@ -984,6 +1131,14 @@ export function AdminPanel({
           >
             <CalendarDays className="w-3.5 h-3.5 text-blue-700" />
             <span>রুটিন</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('lost-found')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <PackageSearch className="w-3.5 h-3.5 text-blue-700" />
+            <span>হারানো ও পাওয়া</span>
           </button>
         </div>
       </div>
@@ -1063,8 +1218,8 @@ export function AdminPanel({
         </button>
       </section>
 
-      {/* Pending Teacher Approval Alert Strip */}
-      {pendingFacultyApprovals.length > 0 && (
+      {/* Pending Teacher Approval Alert Strip (Super Admin Only) */}
+      {isSuperAdmin && pendingFacultyApprovals.length > 0 && (
         <div className="p-4 rounded-xl border border-blue-200 bg-blue-50/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-2.5">
             <UserCheck className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
@@ -1103,14 +1258,20 @@ export function AdminPanel({
               label: `শিক্ষক ব্যবস্থাপনা (${campusFaculty.length})`,
               icon: GraduationCap,
             },
-            {
-              id: 'roles',
-              label:
-                pendingFacultyApprovals.length > 0
-                  ? `ইউজার ও রোল (${pendingFacultyApprovals.length})`
-                  : 'ইউজার ও রোল',
-              icon: UserCog,
-            },
+            ...(isSuperAdmin
+              ? [
+                  {
+                    id: 'roles' as const,
+                    label:
+                      pendingFacultyApprovals.length > 0 || pendingInvites.length > 0
+                        ? `ইউজার ও রোল (${
+                            pendingFacultyApprovals.length + pendingInvites.length
+                          })`
+                        : 'ইউজার ও রোল',
+                    icon: UserCog,
+                  },
+                ]
+              : []),
             { id: 'import', label: 'বাল্ক ইম্পোর্ট', icon: Upload },
           ] as const
         ).map((tab) => {
@@ -1263,40 +1424,112 @@ export function AdminPanel({
               </div>
             </section>
 
-            <section className="bg-white/95 border border-slate-200/90 rounded-xl p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
+            {isSuperAdmin ? (
+              <section className="bg-white/95 border border-slate-200/90 rounded-xl p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-slate-900">
+                    পোর্টাল অ্যাকাউন্ট ও ৪-স্তরের রোল সারসংক্ষেপ
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setSubTab('roles')}
+                    className="text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
+                  >
+                    রোল পরিচালনা
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center tabular-nums">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRoleFilterTab('admin');
+                      setSubTab('roles');
+                    }}
+                    className="p-3 rounded-lg bg-slate-50 border border-slate-200/80 hover:border-blue-300 cursor-pointer"
+                  >
+                    <p className="text-lg font-bold text-slate-900">
+                      {observationStats.roleCounts.admin}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">অ্যাডমিন</p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRoleFilterTab('manager');
+                      setSubTab('roles');
+                    }}
+                    className="p-3 rounded-lg bg-slate-50 border border-slate-200/80 hover:border-blue-300 cursor-pointer"
+                  >
+                    <p className="text-lg font-bold text-slate-900">
+                      {observationStats.roleCounts.manager}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">ম্যানেজার</p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRoleFilterTab('teacher');
+                      setSubTab('roles');
+                    }}
+                    className="p-3 rounded-lg bg-slate-50 border border-slate-200/80 hover:border-blue-300 cursor-pointer"
+                  >
+                    <p className="text-lg font-bold text-slate-900">
+                      {observationStats.roleCounts.teacher}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">শিক্ষক</p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRoleFilterTab('student');
+                      setSubTab('roles');
+                    }}
+                    className="p-3 rounded-lg bg-slate-50 border border-slate-200/80 hover:border-blue-300 cursor-pointer"
+                  >
+                    <p className="text-lg font-bold text-slate-900">
+                      {observationStats.roleCounts.student}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">শিক্ষার্থী</p>
+                  </button>
+                </div>
+              </section>
+            ) : (
+              <section className="bg-white/95 border border-slate-200/90 rounded-xl p-5 space-y-3">
                 <h2 className="text-sm font-bold text-slate-900">
-                  পোর্টাল অ্যাকাউন্ট ও রোল সারসংক্ষেপ
+                  ম্যানেজার মডারেশন ও দ্রুত অ্যাকশন
                 </h2>
-                <button
-                  type="button"
-                  onClick={() => setSubTab('roles')}
-                  className="text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
-                >
-                  রোল পরিচালনা
-                </button>
-              </div>
-              <div className="grid grid-cols-3 gap-2 text-center tabular-nums">
-                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200/80">
-                  <p className="text-lg font-bold text-slate-900">
-                    {observationStats.roleCounts.admin}
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">অ্যাডমিন</p>
+                <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('notices')}
+                    className="p-3 rounded-lg bg-slate-50 border border-slate-200/80 hover:border-blue-300 text-left text-slate-800 cursor-pointer"
+                  >
+                    নোটিশ পরিচালনা →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('routines')}
+                    className="p-3 rounded-lg bg-slate-50 border border-slate-200/80 hover:border-blue-300 text-left text-slate-800 cursor-pointer"
+                  >
+                    রুটিন আপডেট →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('lost-found')}
+                    className="p-3 rounded-lg bg-slate-50 border border-slate-200/80 hover:border-blue-300 text-left text-slate-800 cursor-pointer"
+                  >
+                    হারানো ও পাওয়া →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSubTab('import')}
+                    className="p-3 rounded-lg bg-slate-50 border border-slate-200/80 hover:border-blue-300 text-left text-slate-800 cursor-pointer"
+                  >
+                    বাল্ক ডাটা ইম্পোর্ট →
+                  </button>
                 </div>
-                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200/80">
-                  <p className="text-lg font-bold text-slate-900">
-                    {observationStats.roleCounts.teacher}
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">শিক্ষক</p>
-                </div>
-                <div className="p-3 rounded-lg bg-slate-50 border border-slate-200/80">
-                  <p className="text-lg font-bold text-slate-900">
-                    {observationStats.roleCounts.student}
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">শিক্ষার্থী</p>
-                </div>
-              </div>
-            </section>
+              </section>
+            )}
           </div>
         </div>
       )}
@@ -2085,7 +2318,7 @@ export function AdminPanel({
                           {f.contact_phone || f.contact_email || '—'}
                         </td>
                         <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-1">
-                          {f.verification_status === 'pending' && (
+                          {isSuperAdmin && f.verification_status === 'pending' && (
                             <button
                               type="button"
                               disabled={updatingRoleFor === f.id}
@@ -2145,8 +2378,8 @@ export function AdminPanel({
         </div>
       )}
 
-      {/* TAB 4: USER & ROLE CONTROL */}
-      {subTab === 'roles' && (
+      {/* TAB 4: USER & ROLE CONTROL (SUPER ADMIN ONLY) */}
+      {isSuperAdmin && subTab === 'roles' && (
         <div className="space-y-6">
           {/* Pending Teacher Verification Approvals */}
           {pendingFacultyApprovals.length > 0 && (
@@ -2223,7 +2456,7 @@ export function AdminPanel({
             </section>
           )}
 
-          {/* Manual Role Assign Form by Email/UID */}
+          {/* Assign Role by Email / Invite Form */}
           <form
             onSubmit={handleManualRoleSubmit}
             className="bg-white/95 border border-slate-200/90 rounded-xl p-5 space-y-4"
@@ -2231,11 +2464,38 @@ export function AdminPanel({
             <div>
               <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0" />
-                <span>নিরাপদ রোল ম্যানেজমেন্ট (Firebase Custom Claims)</span>
+                <span>ইমেইল দিয়ে নতুন রোল বা অ্যাক্সেস প্রদান করুন</span>
               </h2>
               <p className="text-xs text-slate-600 mt-1">
-                নতুন সাইন-আপ করা প্রতিটি অ্যাকাউন্ট স্বয়ংক্রিয়ভাবে student থাকে। শুধুমাত্র অ্যাডমিন এখান থেকে কাউকে teacher বা admin রোল দিতে পারবেন।
+                নিবন্ধিত যেকোনো ইউজারকে রোল দিন অথবা ভবিষ্যতে সাইন-আপ করবেন এমন ব্যক্তির ইমেইলে আগে থেকেই রোল অ্যাসাইন করে রাখুন (প্রথম ভেরিফায়েড সাইন-ইনের সাথে সাথে অ্যাক্সেস চালু হবে)।
               </p>
+            </div>
+
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-[11px] bg-slate-50 border border-slate-200/80 rounded-xl p-3">
+              <div>
+                <p className="font-bold text-slate-900">সুপার অ্যাডমিন (admin)</p>
+                <p className="text-slate-600 mt-0.5">
+                  রোল নিয়ন্ত্রণ, পেন্ডিং আমন্ত্রণ ও পুরো সিস্টেমের পূর্ণ অধিকার।
+                </p>
+              </div>
+              <div>
+                <p className="font-bold text-slate-900">ম্যানেজার (manager)</p>
+                <p className="text-slate-600 mt-0.5">
+                  শিক্ষার্থী/শিক্ষক ডেটা, বাল্ক ইম্পোর্ট, নোটিশ, রুটিন ও মডারেশন।
+                </p>
+              </div>
+              <div>
+                <p className="font-bold text-slate-900">শিক্ষক (teacher)</p>
+                <p className="text-slate-600 mt-0.5">
+                  শিক্ষক প্যানেল, ক্লাস রুটিন, নোটিশ প্রকাশ ও ডিরেক্টরি।
+                </p>
+              </div>
+              <div>
+                <p className="font-bold text-slate-900">শিক্ষার্থী (student)</p>
+                <p className="text-slate-600 mt-0.5">
+                  সকল পাবলিক সাইন-আপের ডিফল্ট রোল; নিজ প্রোফাইল ও পোর্টাল।
+                </p>
+              </div>
             </div>
 
             <div className="grid sm:grid-cols-12 gap-3">
@@ -2245,64 +2505,173 @@ export function AdminPanel({
                 value={roleTargetInput}
                 onChange={(e) => setRoleTargetInput(e.target.value)}
                 placeholder="ইউজারের ইমেইল অথবা Firebase UID লিখুন..."
-                className="sm:col-span-6 px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
+                className="sm:col-span-5 px-3.5 py-2 text-sm border border-slate-300 rounded-lg"
               />
               <select
+                aria-label="নির্ধারিত রোল"
                 value={roleTargetValue}
                 onChange={(e) => setRoleTargetValue(e.target.value as UserRole)}
-                className="sm:col-span-3 px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                className="sm:col-span-3 px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
               >
-                <option value="student">শিক্ষার্থী (Student)</option>
+                <option value="manager">ক্যাম্পাস ম্যানেজার (Manager)</option>
                 <option value="teacher">শিক্ষক (Teacher)</option>
-                <option value="admin">অ্যাডমিন (Admin)</option>
+                <option value="admin">সুপার অ্যাডমিন (Admin)</option>
+                <option value="student">শিক্ষার্থী (Student)</option>
+              </select>
+              <select
+                aria-label="ডিপার্টমেন্ট"
+                value={roleDeptValue}
+                onChange={(e) =>
+                  setRoleDeptValue(e.target.value as BspiDepartmentName)
+                }
+                className="sm:col-span-2 px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+              >
+                {BSPI_DEPARTMENTS.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
               </select>
               <button
                 type="submit"
                 disabled={updatingRoleFor !== null}
-                className="sm:col-span-3 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs sm:text-sm font-semibold hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                className="sm:col-span-2 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs sm:text-sm font-semibold hover:bg-blue-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
               >
-                {updatingRoleFor ? 'আপডেট হচ্ছে...' : 'রোল নির্ধারণ করুন'}
+                {updatingRoleFor ? 'প্রসেস হচ্ছে...' : 'অ্যাক্সেস প্রদান করুন'}
               </button>
             </div>
           </form>
 
+          {/* Pending Pre-Signup Role Invites */}
+          {pendingInvites.length > 0 && (
+            <section className="bg-white/95 border border-amber-200/90 rounded-xl overflow-hidden">
+              <div className="px-4 py-3.5 border-b border-amber-200/80 bg-amber-50/70 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-amber-700 shrink-0" />
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 tabular-nums">
+                      অপেক্ষমাণ রোল আমন্ত্রণ ({pendingInvites.length})
+                    </h3>
+                    <p className="text-xs text-slate-600">
+                      এই ইমেইলগুলো দিয়ে এখনো সাইন-আপ করা হয়নি। সাইন-ইন সম্পন্ন হলেই নির্ধারিত রোল স্বয়ংক্রিয়ভাবে সক্রিয় হবে।
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <div className="divide-y divide-slate-200/80">
+                {pendingInvites.map((invite) => (
+                  <div
+                    key={invite.id}
+                    className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-mono font-semibold text-slate-900 truncate">
+                        {invite.email}
+                      </p>
+                      <p className="text-slate-600 mt-0.5">
+                        নির্ধারিত রোল:{' '}
+                        <span className="font-semibold text-blue-800">
+                          {ROLE_BN[invite.role]}
+                        </span>{' '}
+                        · {invite.department}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={revokingInviteId === invite.id}
+                      onClick={() => void handleRevokePendingInvite(invite)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-200 bg-white text-red-700 font-semibold hover:bg-red-50 disabled:opacity-50 cursor-pointer shrink-0 whitespace-nowrap"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>
+                        {revokingInviteId === invite.id
+                          ? 'বাতিল হচ্ছে...'
+                          : 'বাতিল করুন'}
+                      </span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
           {/* Registered Users Role Control Table */}
           <section className="bg-white/95 border border-slate-200/90 rounded-xl overflow-hidden">
-            <div className="p-4 border-b border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 tabular-nums">
-                  নিবন্ধিত ব্যবহারকারী ও রোল টেবিল ({filteredDirectoryProfiles.length})
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  নিজের রোল বা মূল বুটস্ট্র্যাপড অ্যাডমিনের ({BOOTSTRAPPED_ADMIN_EMAIL}) রোল পরিবর্তন সুরক্ষিত।
-                </p>
+            <div className="p-4 border-b border-slate-200/80 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 tabular-nums">
+                    নিবন্ধিত ব্যবহারকারী ও রোল টেবিল ({filteredDirectoryProfiles.length})
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    নিজের রোল বা মূল বুটস্ট্র্যাপড অ্যাডমিনের ({BOOTSTRAPPED_ADMIN_EMAIL}) রোল পরিবর্তন সুরক্ষিত।
+                  </p>
+                </div>
+
+                <div className="relative sm:w-64">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={roleSearch}
+                    onChange={(e) => setRoleSearch(e.target.value)}
+                    placeholder="নাম, ইমেইল বা ডিপার্টমেন্ট খুঁজুন..."
+                    className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                  />
+                </div>
               </div>
 
-              <div className="relative sm:w-64">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={roleSearch}
-                  onChange={(e) => setRoleSearch(e.target.value)}
-                  placeholder="নাম বা ইমেইল খুঁজুন..."
-                  className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
-                />
+              {/* Role Filter Tabs */}
+              <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 rounded-lg w-fit max-w-full">
+                {(
+                  [
+                    { id: 'all', label: `সব (${directoryProfiles.length})` },
+                    {
+                      id: 'admin',
+                      label: `অ্যাডমিন (${observationStats.roleCounts.admin})`,
+                    },
+                    {
+                      id: 'manager',
+                      label: `ম্যানেজার (${observationStats.roleCounts.manager})`,
+                    },
+                    {
+                      id: 'teacher',
+                      label: `শিক্ষক (${observationStats.roleCounts.teacher})`,
+                    },
+                    {
+                      id: 'student',
+                      label: `শিক্ষার্থী (${observationStats.roleCounts.student})`,
+                    },
+                  ] as const
+                ).map((ft) => (
+                  <button
+                    key={ft.id}
+                    type="button"
+                    onClick={() => setRoleFilterTab(ft.id)}
+                    className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+                      roleFilterTab === ft.id
+                        ? 'bg-white text-slate-900 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {ft.label}
+                  </button>
+                ))}
               </div>
             </div>
 
             {filteredDirectoryProfiles.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-500">
-                কোনো নিবন্ধিত ব্যবহারকারী পাওয়া যায়নি।
+                এই ফিল্টারে কোনো নিবন্ধিত ব্যবহারকারী পাওয়া যায়নি।
               </div>
             ) : (
-              <div className="overflow-x-auto max-h-[480px]">
+              <div className="overflow-x-auto max-h-[520px]">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-slate-200/80 bg-slate-50 text-xs font-semibold text-slate-600">
                       <th className="py-3 px-4">ব্যবহারকারী ও ইমেইল</th>
                       <th className="py-3 px-4">টেকনোলজি ও শিফট</th>
                       <th className="py-3 px-4">বর্তমান রোল</th>
-                      <th className="py-3 px-4 text-right">রোল পরিবর্তন</th>
+                      <th className="py-3 px-4 text-right">রোল পরিবর্তন ও অ্যাকশন</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200/80 text-xs">
@@ -2340,14 +2709,16 @@ export function AdminPanel({
                           </td>
                           <td className="py-3 px-4 text-right whitespace-nowrap">
                             {locked ? (
-                              <span className="text-xs font-semibold text-blue-800">
-                                সুরক্ষিত অ্যাকাউন্ট
+                              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-800">
+                                <Lock className="w-3.5 h-3.5 shrink-0" />
+                                <span>সুরক্ষিত অ্যাকাউন্ট (পরিবর্তন নিষ্ক্রিয়)</span>
                               </span>
                             ) : (
                               <div className="inline-flex items-center gap-2">
                                 <select
                                   aria-label={`${member.full_name} রোল`}
                                   value={selectedRole}
+                                  disabled={locked || isBusy}
                                   onChange={(e) =>
                                     setRowSelectedRoles((prev) => ({
                                       ...prev,
@@ -2362,6 +2733,9 @@ export function AdminPanel({
                                   <option value="teacher">
                                     শিক্ষক (Teacher)
                                   </option>
+                                  <option value="manager">
+                                    ম্যানেজার (Manager)
+                                  </option>
                                   <option value="admin">
                                     অ্যাডমিন (Admin)
                                   </option>
@@ -2369,7 +2743,7 @@ export function AdminPanel({
                                 <button
                                   type="button"
                                   disabled={
-                                    isBusy || selectedRole === member.role
+                                    locked || isBusy || selectedRole === member.role
                                   }
                                   onClick={() =>
                                     void handleAssignRole(
@@ -2385,6 +2759,25 @@ export function AdminPanel({
                                 >
                                   {isBusy ? 'আপডেট হচ্ছে...' : 'রোল সেভ'}
                                 </button>
+                                {member.role !== 'student' && (
+                                  <button
+                                    type="button"
+                                    disabled={locked || isBusy}
+                                    onClick={() =>
+                                      void handleAssignRole(
+                                        {
+                                          uid: member.uid,
+                                          email: member.email,
+                                          label: member.full_name,
+                                        },
+                                        'student',
+                                      )
+                                    }
+                                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-red-50 hover:text-red-700 hover:border-red-200 disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                                  >
+                                    Student-এ ডিমোট
+                                  </button>
+                                )}
                               </div>
                             )}
                           </td>

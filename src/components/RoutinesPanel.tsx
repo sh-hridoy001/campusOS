@@ -74,7 +74,9 @@ export function RoutinesPanel({
   const [selectedDay, setSelectedDay] = useState<string>('All');
   const [selectedDept, setSelectedDept] = useState<string>(
     initialDepartmentFilter ||
-      (profile.role === 'admin' ? 'All' : profile.department),
+      (profile.role === 'admin' || profile.role === 'manager'
+        ? 'All'
+        : profile.department),
   );
   const [selectedShift, setSelectedShift] = useState<string>(
     profile.role === 'student' && profile.shift ? profile.shift : 'All',
@@ -104,7 +106,10 @@ export function RoutinesPanel({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const canManage = profile.role === 'teacher' || profile.role === 'admin';
+  const canManage =
+    profile.role === 'teacher' ||
+    profile.role === 'manager' ||
+    profile.role === 'admin';
 
   useEffect(() => {
     const interval = window.setInterval(() => setNow(new Date()), 30000);

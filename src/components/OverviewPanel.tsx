@@ -198,7 +198,7 @@ export function OverviewPanel({
     return routines
       .filter((r) => {
         if (r.day.toLowerCase() !== todayNameEn.toLowerCase()) return false;
-        if (profile.role === 'admin') return true;
+        if (profile.role === 'admin' || profile.role === 'manager') return true;
         if (r.department.toLowerCase() !== profile.department.toLowerCase()) {
           return false;
         }
@@ -295,9 +295,11 @@ export function OverviewPanel({
   const roleLabelBn =
     profile.role === 'admin'
       ? 'অ্যাডমিন'
-      : profile.role === 'teacher'
-        ? 'শিক্ষক'
-        : 'শিক্ষার্থী';
+      : profile.role === 'manager'
+        ? 'ম্যানেজার'
+        : profile.role === 'teacher'
+          ? 'শিক্ষক'
+          : 'শিক্ষার্থী';
 
   const quickActions: Array<{
     id: ActiveTab;
@@ -307,12 +309,18 @@ export function OverviewPanel({
     icon: React.ComponentType<{ className?: string }>;
     highlight?: boolean;
   }> = [
-    ...(profile.role === 'admin'
+    ...(profile.role === 'admin' || profile.role === 'manager'
       ? [
           {
             id: 'admin-panel' as ActiveTab,
-            title: 'অ্যাডমিন ও ডাটা ইম্পোর্ট',
-            subtitle: 'ক্যাম্পাস অবজারভেশন, CSV/Excel/JSON ইম্পোর্ট ও রোল কন্ট্রোল',
+            title:
+              profile.role === 'admin'
+                ? 'অ্যাডমিন ও ডাটা ইম্পোর্ট'
+                : 'ম্যানেজার কন্ট্রোল প্যানেল',
+            subtitle:
+              profile.role === 'admin'
+                ? 'ক্যাম্পাস অবজারভেশন, CSV/Excel/JSON ইম্পোর্ট ও রোল কন্ট্রোল'
+                : 'শিক্ষার্থী ও শিক্ষক ডেটা, নোটিশ-রুটিন এবং বাল্ক ইম্পোর্ট',
             meta: `${campusStudents.length} শিক্ষার্থী · ${campusFaculty.length} শিক্ষক`,
             icon: Users,
             highlight: true,
@@ -428,14 +436,16 @@ export function OverviewPanel({
             <span>AI অ্যাসিস্ট্যান্ট</span>
           </button>
 
-          {profile.role === 'admin' && (
+          {(profile.role === 'admin' || profile.role === 'manager') && (
             <button
               type="button"
               onClick={() => onNavigate('admin-panel')}
               className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs sm:text-sm font-semibold hover:bg-slate-50 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              <span>অ্যাডমিন প্যানেল</span>
+              <span>
+                {profile.role === 'admin' ? 'অ্যাডমিন প্যানেল' : 'ম্যানেজার প্যানেল'}
+              </span>
             </button>
           )}
 
@@ -598,7 +608,9 @@ export function OverviewPanel({
                   ? 'ক্যাম্পাস বা ডিপার্টমেন্ট থেকে নতুন কোনো ঘোষণা এলে এখানে সবার আগে দেখা যাবে।'
                   : 'শিক্ষার্থীদের জন্য প্রথম বিএসপিআই নোটিশ প্রকাশ করুন।'}
               </p>
-              {(profile.role === 'teacher' || profile.role === 'admin') && (
+              {(profile.role === 'teacher' ||
+                profile.role === 'manager' ||
+                profile.role === 'admin') && (
                 <button
                   type="button"
                   onClick={() => onNavigate('notices')}
@@ -735,7 +747,7 @@ export function OverviewPanel({
                   আজকের ক্লাস ({todayNameBn})
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5 truncate">
-                  {profile.role === 'admin'
+                  {profile.role === 'admin' || profile.role === 'manager'
                     ? 'সকল BSPI টেকনোলজি'
                     : `${profile.department} · ${shiftDisplayBn}`}
                 </p>

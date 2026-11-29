@@ -12,6 +12,10 @@ import {
   isBootstrappedAdmin,
   type AdminUserRecord,
 } from '../server.ts';
+import {
+  isModeratorOrAdmin,
+  type PendingRoleRecord,
+} from '../serverApp.ts';
 import { resolveTrustedRoleFromToken } from '../src/App.tsx';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -67,7 +71,13 @@ test('firestore.rules rejects self-service role escalation and enforces custom c
   assert.match(rules, /'role' in request\.auth\.token/);
   assert.match(rules, /request\.auth\.token\.role == roleName/);
   assert.match(rules, /function isAdmin\(\) \{\s*return isTokenAdmin\(\) \|\| hasTrustedRoleClaim\('admin'\);/);
+  assert.match(rules, /function isManager\(\) \{\s*return hasTrustedRoleClaim\('manager'\);/);
+  assert.match(rules, /function isManagerOrAdmin\(\) \{\s*return isAdmin\(\) \|\| isManager\(\);/);
   assert.match(rules, /function isTeacher\(\) \{\s*return hasTrustedRoleClaim\('teacher'\);/);
+  assert.match(
+    rules,
+    /match \/pending_roles\/\{inviteId\}[\s\S]*allow get:[\s\S]*isAdmin\(\)[\s\S]*allow list:[\s\S]*isAdmin\(\)[\s\S]*allow create:[\s\S]*isAdmin\(\)/,
+  );
 
   // Public profile creation must strictly enforce role == 'student'
   assert.match(
@@ -120,6 +130,13 @@ test('frontend signup and onboarding lock role to student and ignore tampered Fi
   );
   assert.equal(
     resolveTrustedRoleFromToken(
+      { email: 'manager@bspi.edu.bd', emailVerified: true },
+      { role: 'manager' },
+    ),
+    'manager',
+  );
+  assert.equal(
+    resolveTrustedRoleFromToken(
       { email: 'admin2@bspi.edu.bd', emailVerified: true },
       { role: 'admin' },
     ),
@@ -148,8 +165,25 @@ test('backend getTrustedRole trusts only verified token claims and verified boot
     'teacher',
   );
   assert.equal(
+    getTrustedRole(makeDecodedToken({ uid: 'm1', role: 'manager' })),
+    'manager',
+  );
+  assert.equal(
     getTrustedRole(makeDecodedToken({ uid: 'a1', role: 'admin' })),
     'admin',
+  );
+  assert.equal(isModeratorOrAdmin(makeDecodedToken({ uid: 's1' })), false);
+  assert.equal(
+    isModeratorOrAdmin(makeDecodedToken({ uid: 't1', role: 'teacher' })),
+    false,
+  );
+  assert.equal(
+    isModeratorOrAdmin(makeDecodedToken({ uid: 'm1', role: 'manager' })),
+    true,
+  );
+  assert.equal(
+    isModeratorOrAdmin(makeDecodedToken({ uid: 'a1', role: 'admin' })),
+    true,
   );
   assert.equal(
     getTrustedRole(
@@ -199,6 +233,24 @@ test('backend /api/admin/set-role blocks students, teachers, self-escalation, an
       },
     ],
     [
+      'manager-1',
+      {
+        uid: 'manager-1',
+        email: 'manager1@bspi.edu.bd',
+        emailVerified: true,
+        customClaims: { role: 'manager' },
+      },
+    ],
+    [
+      'future-manager-1',
+      {
+        uid: 'future-manager-1',
+        email: 'future.manager@bspi.edu.bd',
+        emailVerified: true,
+        customClaims: {},
+      },
+    ],
+    [
       'admin-claim-1',
       {
         uid: 'admin-claim-1',
@@ -218,7 +270,9 @@ test('backend /api/admin/set-role blocks students, teachers, self-escalation, an
     ],
   ]);
 
-  const syncedProfiles = new Map<string, string>();
+  const syncedProfiles = new Map<string, { role: string; department?: string }>();
+  const ensuredProfiles = new Map<string, { role: string; department?: string }>();
+  const pendingInvites = new Map<string, PendingRoleRecord>();
   const tokenMap = new Map<string, DecodedIdToken>([
     [
       'token-student',
@@ -230,6 +284,30 @@ test('backend /api/admin/set-role blocks students, teachers, self-escalation, an
         uid: 'teacher-1',
         email: 'teacher1@bspi.edu.bd',
         role: 'teacher',
+      }),
+    ],
+    [
+      'token-manager',
+      makeDecodedToken({
+        uid: 'manager-1',
+        email: 'manager1@bspi.edu.bd',
+        role: 'manager',
+      }),
+    ],
+    [
+      'token-future-manager-unverified',
+      makeDecodedToken({
+        uid: 'future-manager-1',
+        email: 'future.manager@bspi.edu.bd',
+        email_verified: false,
+      }),
+    ],
+    [
+      'token-future-manager-verified',
+      makeDecodedToken({
+        uid: 'future-manager-1',
+        email: 'future.manager@bspi.edu.bd',
+        email_verified: true,
       }),
     ],
     [
@@ -274,8 +352,15 @@ test('backend /api/admin/set-role blocks students, teachers, self-escalation, an
       return found;
     },
     getUserByEmail: async (email) => {
+      const cleanEmail = email.toLowerCase();
+      // Simulate pre-signup email (not yet registered when invite is created)
+      if (cleanEmail === 'pending.invite@bspi.edu.bd') {
+        const err = new Error('User not found') as Error & { code?: string };
+        err.code = 'auth/user-not-found';
+        throw err;
+      }
       const found = Array.from(users.values()).find(
-        (u) => (u.email || '').toLowerCase() === email.toLowerCase(),
+        (u) => (u.email || '').toLowerCase() === cleanEmail,
       );
       if (!found) {
         const err = new Error('User not found') as Error & { code?: string };
@@ -289,8 +374,21 @@ test('backend /api/admin/set-role blocks students, teachers, self-escalation, an
       if (!existing) throw new Error('Missing user');
       existing.customClaims = claims ?? undefined;
     },
-    syncProfileRole: async (uid, role) => {
-      syncedProfiles.set(uid, role);
+    syncProfileRole: async (uid, role, department) => {
+      syncedProfiles.set(uid, { role, department });
+      return true;
+    },
+    savePendingRole: async (record) => {
+      pendingInvites.set(record.email.toLowerCase(), record);
+    },
+    consumePendingRole: async (email) => {
+      const key = email.toLowerCase();
+      const found = pendingInvites.get(key) ?? null;
+      if (found) pendingInvites.delete(key);
+      return found;
+    },
+    ensureUserProfile: async (user, role, department) => {
+      ensuredProfiles.set(user.uid, { role, department });
       return true;
     },
   });
@@ -331,6 +429,27 @@ test('backend /api/admin/set-role blocks students, teachers, self-escalation, an
     });
     assert.equal(teacherRes.status, 403);
     assert.equal(users.get('teacher-1')?.customClaims?.role, 'teacher');
+
+    // 3b. Manager cannot promote anyone or assign roles on /api/set-role or /api/admin/set-role
+    const managerSetRoleRes = await fetch(`${baseUrl}/api/set-role`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer token-manager',
+      },
+      body: JSON.stringify({ uid: 'student-1', role: 'admin' }),
+    });
+    assert.equal(managerSetRoleRes.status, 403);
+
+    const managerAdminSetRoleRes = await fetch(`${baseUrl}/api/admin/set-role`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer token-manager',
+      },
+      body: JSON.stringify({ uid: 'student-1', role: 'teacher' }),
+    });
+    assert.equal(managerAdminSetRoleRes.status, 403);
 
     // 4. Unverified email matching bootstrapped admin is rejected
     const unverifiedRes = await fetch(`${baseUrl}/api/admin/set-role`, {
@@ -376,31 +495,112 @@ test('backend /api/admin/set-role blocks students, teachers, self-escalation, an
     });
     assert.equal(badRoleRes.status, 400);
 
-    // 8. Bootstrapped admin can promote student -> teacher and preserves existing claims on teacher
-    const promoteRes = await fetch(`${baseUrl}/api/admin/set-role`, {
+    // 8. Bootstrapped admin can promote teacher -> admin via /api/set-role and preserves existing claims
+    const promoteRes = await fetch(`${baseUrl}/api/set-role`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: 'Bearer token-boot-admin',
       },
-      body: JSON.stringify({ email: 'teacher1@bspi.edu.bd', role: 'admin' }),
+      body: JSON.stringify({
+        email: 'teacher1@bspi.edu.bd',
+        role: 'admin',
+        department: 'Computer Science & Technology',
+      }),
     });
     assert.equal(promoteRes.status, 200);
     const promoteBody = (await promoteRes.json()) as {
       uid: string;
       role: string;
+      pending: boolean;
       profileSynced: boolean;
     };
     assert.equal(promoteBody.uid, 'teacher-1');
     assert.equal(promoteBody.role, 'admin');
+    assert.equal(promoteBody.pending, false);
     assert.equal(promoteBody.profileSynced, true);
     assert.deepEqual(users.get('teacher-1')?.customClaims, {
       departmentCode: 'CST',
       role: 'admin',
     });
-    assert.equal(syncedProfiles.get('teacher-1'), 'admin');
+    assert.deepEqual(syncedProfiles.get('teacher-1'), {
+      role: 'admin',
+      department: 'Computer Science & Technology',
+    });
 
-    // 9. Admin custom claim also authorizes backend resource moderation (lost-found delete)
+    // 8b. Pre-signup invite saves pending role when email does not exist yet
+    const pendingRes = await fetch(`${baseUrl}/api/set-role`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer token-boot-admin',
+      },
+      body: JSON.stringify({
+        email: 'pending.invite@bspi.edu.bd',
+        role: 'manager',
+        department: 'Electrical Technology',
+      }),
+    });
+    assert.equal(pendingRes.status, 200);
+    const pendingBody = (await pendingRes.json()) as {
+      uid: string | null;
+      email: string;
+      role: string;
+      department: string;
+      pending: boolean;
+    };
+    assert.equal(pendingBody.uid, null);
+    assert.equal(pendingBody.email, 'pending.invite@bspi.edu.bd');
+    assert.equal(pendingBody.role, 'manager');
+    assert.equal(pendingBody.department, 'Electrical Technology');
+    assert.equal(pendingBody.pending, true);
+    assert.equal(pendingInvites.get('pending.invite@bspi.edu.bd')?.role, 'manager');
+
+    // 8c. Claiming pending role refuses unverified email and grants role to verified invitee
+    pendingInvites.set('future.manager@bspi.edu.bd', {
+      email: 'future.manager@bspi.edu.bd',
+      role: 'manager',
+      department: 'Electrical Technology',
+      assigned_by: 'boot-admin-1',
+    });
+
+    const unverifiedClaimRes = await fetch(`${baseUrl}/api/auth/claim-pending-role`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer token-future-manager-unverified' },
+    });
+    assert.equal(unverifiedClaimRes.status, 200);
+    const unverifiedClaimBody = (await unverifiedClaimRes.json()) as {
+      claimed: boolean;
+      reason?: string;
+    };
+    assert.equal(unverifiedClaimBody.claimed, false);
+    assert.equal(unverifiedClaimBody.reason, 'unverified_email');
+    assert.equal(pendingInvites.has('future.manager@bspi.edu.bd'), true);
+    assert.deepEqual(users.get('future-manager-1')?.customClaims, {});
+
+    const verifiedClaimRes = await fetch(`${baseUrl}/api/auth/claim-pending-role`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer token-future-manager-verified' },
+    });
+    assert.equal(verifiedClaimRes.status, 200);
+    const verifiedClaimBody = (await verifiedClaimRes.json()) as {
+      claimed: boolean;
+      role: string;
+      department: string;
+      profileReady: boolean;
+    };
+    assert.equal(verifiedClaimBody.claimed, true);
+    assert.equal(verifiedClaimBody.role, 'manager');
+    assert.equal(verifiedClaimBody.department, 'Electrical Technology');
+    assert.equal(verifiedClaimBody.profileReady, true);
+    assert.equal(users.get('future-manager-1')?.customClaims?.role, 'manager');
+    assert.equal(pendingInvites.has('future.manager@bspi.edu.bd'), false);
+    assert.deepEqual(ensuredProfiles.get('future-manager-1'), {
+      role: 'manager',
+      department: 'Electrical Technology',
+    });
+
+    // 9. Moderator (manager) and Admin custom claims authorize backend resource moderation (lost-found delete)
     const createLostRes = await fetch(`${baseUrl}/api/lost-found`, {
       method: 'POST',
       headers: {
@@ -427,9 +627,35 @@ test('backend /api/admin/set-role blocks students, teachers, self-escalation, an
     );
     assert.equal(teacherDeleteRes.status, 403);
 
-    // Claim-based admin CAN delete student's lost-found report
-    const adminDeleteRes = await fetch(
+    // Manager CAN moderate & delete student's lost-found report
+    const managerDeleteRes = await fetch(
       `${baseUrl}/api/lost-found/${createdLost.item.id}`,
+      {
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer token-manager' },
+      },
+    );
+    assert.equal(managerDeleteRes.status, 200);
+
+    // Create a second report to verify claim-based Admin moderation too
+    const createLostRes2 = await fetch(`${baseUrl}/api/lost-found`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer token-student',
+      },
+      body: JSON.stringify({
+        type: 'found',
+        title: 'Calculator',
+        description: 'Found in Lab 2',
+        location: 'Academic Building',
+      }),
+    });
+    assert.equal(createLostRes2.status, 201);
+    const createdLost2 = (await createLostRes2.json()) as { item: { id: string } };
+
+    const adminDeleteRes = await fetch(
+      `${baseUrl}/api/lost-found/${createdLost2.item.id}`,
       {
         method: 'DELETE',
         headers: { Authorization: 'Bearer token-admin-claim' },

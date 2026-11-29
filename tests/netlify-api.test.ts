@@ -6,6 +6,7 @@ import { handler as apiHandler, normalizeNetlifyApiPath } from '../netlify/funct
 import { handler as aiChatHandler } from '../netlify/functions/ai-chat.ts';
 import { handler as aiSummarizeHandler } from '../netlify/functions/ai-summarize.ts';
 import { handler as adminSetRoleHandler } from '../netlify/functions/admin-set-role.ts';
+import { handler as setRoleHandler } from '../netlify/functions/set-role.ts';
 
 test('normalizeNetlifyApiPath maps Netlify function paths to Express /api routes', () => {
   assert.equal(
@@ -50,8 +51,13 @@ test('Netlify function handler serves /api/health and routes /api/ai/chat withou
   assert.equal(chatRes.statusCode, 401);
 });
 
-test('Dedicated Netlify functions (ai-chat, ai-summarize, admin-set-role) enforce auth, methods, and CORS', async () => {
-  for (const fn of [aiChatHandler, aiSummarizeHandler, adminSetRoleHandler]) {
+test('Dedicated Netlify functions (ai-chat, ai-summarize, admin-set-role, set-role) enforce auth, methods, and CORS', async () => {
+  for (const fn of [
+    aiChatHandler,
+    aiSummarizeHandler,
+    adminSetRoleHandler,
+    setRoleHandler,
+  ]) {
     const optionsRes = await fn({ httpMethod: 'OPTIONS', headers: {} }, {});
     assert.equal(optionsRes.statusCode, 204);
 
@@ -75,6 +81,8 @@ test('Dedicated Netlify functions (ai-chat, ai-summarize, admin-set-role) enforc
   );
   assert.match(netlifyToml, /from\s*=\s*"\/api\/ai\/chat"/);
   assert.match(netlifyToml, /to\s*=\s*"\/\.netlify\/functions\/ai-chat"/);
+  assert.match(netlifyToml, /from\s*=\s*"\/api\/set-role"/);
+  assert.match(netlifyToml, /to\s*=\s*"\/\.netlify\/functions\/set-role"/);
   assert.match(netlifyToml, /from\s*=\s*"\/api\/\*"/);
   assert.match(netlifyToml, /to\s*=\s*"\/\.netlify\/functions\/api\/:splat"/);
 });

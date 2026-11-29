@@ -186,15 +186,26 @@ export async function deleteLostFoundItem(
 
 export async function assignUserRole(
   token: string,
-  payload: { uid?: string; email?: string; role: UserRole },
+  payload: { uid?: string; email?: string; role: UserRole; department?: string },
 ): Promise<{
-  uid: string;
+  uid: string | null;
   email: string | null;
   role: UserRole;
+  department?: string | null;
+  pending?: boolean;
   profileSynced: boolean;
 }> {
-  return apiRequest('/api/admin/set-role', token, {
+  return apiRequest('/api/set-role', token, {
     method: 'POST',
     body: JSON.stringify(payload),
+  });
+}
+
+export async function claimPendingRole(
+  token: string,
+): Promise<{ claimed: boolean; role?: UserRole; department?: string }> {
+  return apiRequest('/api/auth/claim-pending-role', token, {
+    method: 'POST',
+    body: JSON.stringify({}),
   });
 }
