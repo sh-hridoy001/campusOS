@@ -215,6 +215,220 @@
         "created_by",
         "created_at"
       ]
+    },
+    "CampusStudent": {
+      "title": "CampusStudent",
+      "description": "BSPI Kaptai student directory & bio-data profile record accessible to signed-in campus members.",
+      "type": "object",
+      "properties": {
+        "full_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Student full name."
+        },
+        "roll_number": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "BTEB board roll number."
+        },
+        "registration_number": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40,
+          "description": "Optional BTEB registration number."
+        },
+        "department": {
+          "type": "string",
+          "enum": [
+            "Computer Science & Technology",
+            "Electrical Technology",
+            "Mechanical Technology",
+            "Automobile Technology",
+            "Construction Technology",
+            "Civil (Wood) Technology"
+          ],
+          "description": "One of the 6 official BSPI technologies."
+        },
+        "shift": {
+          "type": "string",
+          "enum": ["1st Shift", "2nd Shift"],
+          "description": "BSPI academic shift."
+        },
+        "semester": {
+          "type": "string",
+          "enum": [
+            "1st Semester",
+            "2nd Semester",
+            "3rd Semester",
+            "4th Semester",
+            "5th Semester",
+            "6th Semester",
+            "7th Semester",
+            "8th Semester"
+          ],
+          "description": "Current BTEB diploma semester."
+        },
+        "contact_email": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160,
+          "description": "Student email displayed on campus bio-data card."
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40,
+          "description": "Student contact phone number."
+        },
+        "session": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 30,
+          "description": "Academic session year (e.g., 2023-24)."
+        },
+        "blood_group": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 10,
+          "description": "Student blood group."
+        },
+        "bio": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "description": "Short student bio-data note or address."
+        },
+        "photo_url": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 150000,
+          "description": "Compressed profile image Data URL."
+        },
+        "created_by": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of admin or student owner who created the record."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when record was created."
+        }
+      },
+      "required": [
+        "full_name",
+        "roll_number",
+        "department",
+        "shift",
+        "semester",
+        "created_by",
+        "created_at"
+      ]
+    },
+    "CampusFaculty": {
+      "title": "CampusFaculty",
+      "description": "BSPI Kaptai faculty bio-data & directory record showing department, shift (including Both Shifts for guest teachers), designation, and contact details.",
+      "type": "object",
+      "properties": {
+        "full_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Faculty member full name."
+        },
+        "designation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Academic designation (e.g., Chief Instructor, Instructor, Guest Teacher)."
+        },
+        "department": {
+          "type": "string",
+          "enum": [
+            "Computer Science & Technology",
+            "Electrical Technology",
+            "Mechanical Technology",
+            "Automobile Technology",
+            "Construction Technology",
+            "Civil (Wood) Technology"
+          ],
+          "description": "One of the 6 official BSPI technologies."
+        },
+        "shift": {
+          "type": "string",
+          "enum": ["1st Shift", "2nd Shift", "Both Shifts"],
+          "description": "Teaching shift (1st Shift, 2nd Shift, or Both Shifts for dual-shift/guest teachers)."
+        },
+        "is_guest_teacher": {
+          "type": "boolean",
+          "description": "True if guest/visiting teacher teaching across shifts."
+        },
+        "contact_phone": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40,
+          "description": "Official campus contact phone."
+        },
+        "contact_email": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160,
+          "description": "Official campus contact email."
+        },
+        "qualification": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160,
+          "description": "Educational qualification / degree."
+        },
+        "subjects": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 240,
+          "description": "Core subjects taught."
+        },
+        "bio": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "description": "Short faculty bio-data note."
+        },
+        "photo_url": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 150000,
+          "description": "Compressed profile image Data URL."
+        },
+        "verification_status": {
+          "type": "string",
+          "enum": ["pending", "verified"],
+          "description": "Admin verification state for teacher self-registered profiles."
+        },
+        "created_by": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of admin or faculty owner who created the record."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when record was created."
+        }
+      },
+      "required": [
+        "full_name",
+        "designation",
+        "department",
+        "shift",
+        "created_by",
+        "created_at"
+      ]
     }
   },
   "firestore": {
@@ -229,6 +443,14 @@
     "/routines/{routineId}": {
       "schema": { "$ref": "#/entities/Routine" },
       "description": "Department, shift, and semester class routine slots readable by signed-in members and managed by teachers/admins."
+    },
+    "/campus_students/{studentId}": {
+      "schema": { "$ref": "#/entities/CampusStudent" },
+      "description": "Academic student roster readable by signed-in campus members and managed by verified admins."
+    },
+    "/campus_faculty/{facultyId}": {
+      "schema": { "$ref": "#/entities/CampusFaculty" },
+      "description": "Campus faculty directory readable by signed-in campus members and managed by verified admins."
     }
   }
 }

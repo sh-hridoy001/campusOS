@@ -35,6 +35,15 @@ export interface TechnologyBooklist {
 export const SHIFTS = ['1st Shift', '2nd Shift'] as const;
 export type ShiftType = (typeof SHIFTS)[number];
 
+export const FACULTY_SHIFTS = [
+  '1st Shift',
+  '2nd Shift',
+  'Both Shifts',
+] as const;
+export type FacultyShiftType = (typeof FACULTY_SHIFTS)[number];
+
+export type FacultyVerificationStatus = 'pending' | 'verified';
+
 export const SEMESTERS = [
   '1st Semester',
   '2nd Semester',
@@ -46,6 +55,26 @@ export const SEMESTERS = [
   '8th Semester',
 ] as const;
 export type SemesterType = (typeof SEMESTERS)[number];
+
+export const BLOOD_GROUPS = [
+  'A+',
+  'A-',
+  'B+',
+  'B-',
+  'O+',
+  'O-',
+  'AB+',
+  'AB-',
+] as const;
+
+export const TEACHER_DESIGNATIONS = [
+  'Chief Instructor',
+  'Senior Instructor',
+  'Instructor',
+  'Junior Instructor',
+  'Workshop Super',
+  'Guest Teacher',
+] as const;
 
 export const NOTICE_CATEGORIES = [
   'Academic',
@@ -138,11 +167,50 @@ export interface LostFoundReport {
   createdAt: string;
 }
 
+export interface CampusStudentRecord {
+  id: string;
+  full_name: string;
+  roll_number: string;
+  registration_number?: string;
+  department: BspiDepartmentName;
+  shift: ShiftType;
+  semester: SemesterType;
+  contact_email?: string;
+  phone?: string;
+  session?: string;
+  blood_group?: string;
+  bio?: string;
+  photo_url?: string;
+  created_by: string;
+  created_at?: string;
+}
+
+export interface CampusFacultyRecord {
+  id: string;
+  full_name: string;
+  designation: string;
+  department: BspiDepartmentName;
+  shift: FacultyShiftType;
+  is_guest_teacher?: boolean;
+  contact_phone?: string;
+  contact_email?: string;
+  qualification?: string;
+  subjects?: string;
+  bio?: string;
+  photo_url?: string;
+  verification_status?: FacultyVerificationStatus;
+  created_by: string;
+  created_at?: string;
+}
+
 export type ActiveTab =
   | 'overview'
+  | 'campus-directory'
   | 'notices'
   | 'routines'
   | 'directory'
   | 'assistant'
   | 'notes'
-  | 'lost-found';
+  | 'lost-found'
+  | 'teacher-panel'
+  | 'admin-panel';

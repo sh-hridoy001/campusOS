@@ -252,6 +252,114 @@ service cloud.firestore {
         && (isAdmin() || (isTeacher() && existing().created_by == request.auth.uid));
     }
 
+    function isValidBspiDepartment(val) {
+      return val is string && val in [
+        'Computer Science & Technology',
+        'Electrical Technology',
+        'Mechanical Technology',
+        'Automobile Technology',
+        'Construction Technology',
+        'Civil (Wood) Technology'
+      ];
+    }
+
+    function isValidFacultyShift(val) {
+      return val is string && val in ['1st Shift', '2nd Shift', 'Both Shifts'];
+    }
+
+    function isValidVerificationStatus(val) {
+      return val is string && val in ['pending', 'verified'];
+    }
+
+    function isValidProfilePhoto(val) {
+      return val is string
+        && val.size() <= 150000
+        && (val == '' || val.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$'));
+    }
+
+    function isValidCampusStudent(data) {
+      return data.keys().hasAll([
+          'full_name',
+          'roll_number',
+          'department',
+          'shift',
+          'semester',
+          'created_by',
+          'created_at'
+        ])
+        && data.keys().hasOnly([
+          'full_name',
+          'roll_number',
+          'registration_number',
+          'department',
+          'shift',
+          'semester',
+          'contact_email',
+          'phone',
+          'session',
+          'blood_group',
+          'bio',
+          'photo_url',
+          'created_by',
+          'created_at'
+        ])
+        && data.full_name is string && data.full_name.size() >= 1 && data.full_name.size() <= 120
+        && data.roll_number is string && data.roll_number.size() >= 1 && data.roll_number.size() <= 40
+        && (!('registration_number' in data) || (data.registration_number is string && data.registration_number.size() <= 40))
+        && isValidBspiDepartment(data.department)
+        && isValidShift(data.shift)
+        && isValidSemester(data.semester)
+        && (!('contact_email' in data) || (data.contact_email is string && data.contact_email.size() <= 160))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && (!('session' in data) || (data.session is string && data.session.size() <= 30))
+        && (!('blood_group' in data) || (data.blood_group is string && data.blood_group.size() <= 10))
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 500))
+        && (!('photo_url' in data) || isValidProfilePhoto(data.photo_url))
+        && isValidId(data.created_by)
+        && data.created_at is timestamp;
+    }
+
+    function isValidCampusFaculty(data) {
+      return data.keys().hasAll([
+          'full_name',
+          'designation',
+          'department',
+          'shift',
+          'created_by',
+          'created_at'
+        ])
+        && data.keys().hasOnly([
+          'full_name',
+          'designation',
+          'department',
+          'shift',
+          'is_guest_teacher',
+          'contact_phone',
+          'contact_email',
+          'qualification',
+          'subjects',
+          'bio',
+          'photo_url',
+          'verification_status',
+          'created_by',
+          'created_at'
+        ])
+        && data.full_name is string && data.full_name.size() >= 1 && data.full_name.size() <= 120
+        && data.designation is string && data.designation.size() >= 1 && data.designation.size() <= 80
+        && isValidBspiDepartment(data.department)
+        && isValidFacultyShift(data.shift)
+        && (!('is_guest_teacher' in data) || data.is_guest_teacher is bool)
+        && (!('contact_phone' in data) || (data.contact_phone is string && data.contact_phone.size() <= 40))
+        && (!('contact_email' in data) || (data.contact_email is string && data.contact_email.size() <= 160))
+        && (!('qualification' in data) || (data.qualification is string && data.qualification.size() <= 160))
+        && (!('subjects' in data) || (data.subjects is string && data.subjects.size() <= 240))
+        && (!('bio' in data) || (data.bio is string && data.bio.size() <= 500))
+        && (!('photo_url' in data) || isValidProfilePhoto(data.photo_url))
+        && (!('verification_status' in data) || isValidVerificationStatus(data.verification_status))
+        && isValidId(data.created_by)
+        && data.created_at is timestamp;
+    }
+
     match /routines/{routineId} {
       allow get: if isSignedIn() && isValidId(routineId);
       allow list: if isSignedIn();
@@ -283,6 +391,106 @@ service cloud.firestore {
       allow delete: if isSignedIn()
         && isValidId(routineId)
         && isStaffOrAdmin();
+    }
+
+    match /campus_students/{studentId} {
+      allow get: if isSignedIn() && isValidId(studentId);
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && isValidId(studentId)
+        && isValidCampusStudent(incoming())
+        && incoming().created_by == request.auth.uid
+        && incoming().created_at == request.time
+        && (isAdmin() || isOwner(studentId));
+
+      allow update: if isSignedIn()
+        && isValidId(studentId)
+        && isValidCampusStudent(incoming())
+        && incoming().created_by == existing().created_by
+        && incoming().created_at == existing().created_at
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'full_name',
+          'roll_number',
+          'registration_number',
+          'department',
+          'shift',
+          'semester',
+          'contact_email',
+          'phone',
+          'session',
+          'blood_group',
+          'bio',
+          'photo_url'
+        ])
+        && (isAdmin() || isOwner(studentId));
+
+      allow delete: if isSignedIn()
+        && isValidId(studentId)
+        && isAdmin();
+    }
+
+    match /campus_faculty/{facultyId} {
+      allow get: if isSignedIn() && isValidId(facultyId);
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && isValidId(facultyId)
+        && isValidCampusFaculty(incoming())
+        && incoming().created_by == request.auth.uid
+        && incoming().created_at == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(facultyId)
+            && (!('verification_status' in incoming()) || incoming().verification_status == 'pending')
+          )
+        );
+
+      allow update: if isSignedIn()
+        && isValidId(facultyId)
+        && isValidCampusFaculty(incoming())
+        && incoming().created_by == existing().created_by
+        && incoming().created_at == existing().created_at
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'full_name',
+              'designation',
+              'is_guest_teacher',
+              'department',
+              'shift',
+              'contact_phone',
+              'contact_email',
+              'qualification',
+              'subjects',
+              'bio',
+              'photo_url',
+              'verification_status'
+            ])
+          )
+          || (
+            isOwner(facultyId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'full_name',
+              'designation',
+              'is_guest_teacher',
+              'department',
+              'shift',
+              'contact_phone',
+              'contact_email',
+              'qualification',
+              'subjects',
+              'bio',
+              'photo_url'
+            ])
+          )
+        );
+
+      allow delete: if isSignedIn()
+        && isValidId(facultyId)
+        && isAdmin();
     }
   }
 }

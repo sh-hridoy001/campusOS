@@ -5,6 +5,7 @@ import type {
   NoticeSummary,
   StudyNoteMeta,
   UserProfile,
+  UserRole,
 } from '../types';
 
 async function apiRequest<T>(
@@ -181,4 +182,19 @@ export async function deleteLostFoundItem(
       method: 'DELETE',
     },
   );
+}
+
+export async function assignUserRole(
+  token: string,
+  payload: { uid?: string; email?: string; role: UserRole },
+): Promise<{
+  uid: string;
+  email: string | null;
+  role: UserRole;
+  profileSynced: boolean;
+}> {
+  return apiRequest('/api/admin/set-role', token, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }

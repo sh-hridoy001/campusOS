@@ -7,6 +7,7 @@
 4. Only `teacher` or `admin` profiles (or the bootstrapped admin email with `email_verified == true`) may create, update, or delete `notices` and `routines`.
 5. `notices` supports optional validated `category` (`Academic`, `Exam`, `Admission`, `Stipend/Upobritti`, `General`) and boolean `is_urgent`; `routines` supports optional validated `shift` and `semester`.
 6. Every document creation and update enforces exact allowed/required keys (`hasAll` / `hasOnly`), string `.size()` bounds, regex-checked IDs, and immutable `created_by` / `created_at`.
+7. `campus_students/{studentId}` and `campus_faculty/{facultyId}` strictly validate `department` against BSPI's 6 real technologies (`isValidBspiDepartment`), enforce bounded bio-data fields and compressed JPEG/PNG/WebP `photo_url` strings (`<= 150000` chars), allow `Both Shifts` for `campus_faculty`, restrict non-admin faculty self-registration to `verification_status == 'pending'`, and prevent self-elevation of `profiles.role` or `verification_status`.
 
 ## 2. Adversarial Payloads ("Dirty Dozen")
 1. Unauthenticated read on `/profiles/{uid}` -> `PERMISSION_DENIED`

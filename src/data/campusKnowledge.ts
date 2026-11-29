@@ -5,7 +5,7 @@
  * অফিশিয়াল ওয়েবসাইট লিংক, নির্ধারিত ৬টি টেকনোলজি, প্রবিধান ২০২২ বুকলিস্ট ও সাধারণ প্রশ্নোত্তর।
  */
 
-import { BTEB_BOOKLISTS_URL, formatBooklistsForAI } from './booklists';
+import { BTEB_BOOKLISTS_URL, formatBooklistsForAI } from './booklists.ts';
 
 export interface CampusFaqItem {
   question: string;

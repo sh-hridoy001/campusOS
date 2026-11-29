@@ -1,0 +1,1110 @@
+import dotenv from 'dotenv';
+dotenv.config();
+
+import express, { type Request, type Response, type NextFunction } from 'express';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import crypto from 'crypto';
+import { GoogleGenAI, Type } from '@google/genai';
+import { getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
+import { getFirestore } from 'firebase-admin/firestore';
+import {
+  CAMPUS_LINKS,
+  formatCampusKnowledgeForAI,
+} from './src/data/campusKnowledge.ts';
+
+const resolvedDirname =
+  typeof __dirname === 'string' && __dirname
+    ? __dirname
+    : typeof import.meta?.url === 'string' && import.meta.url
+      ? path.dirname(fileURLToPath(import.meta.url))
+      : process.cwd();
+
+function loadFirebaseAppletConfig(): {
+  projectId: string;
+  firestoreDatabaseId?: string;
+} {
+  const candidates = [
+    path.resolve(resolvedDirname, 'firebase-applet-config.json'),
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+  ];
+  for (const configPath of candidates) {
+    if (fs.existsSync(configPath)) {
+      return JSON.parse(fs.readFileSync(configPath, 'utf-8')) as {
+        projectId: string;
+        firestoreDatabaseId?: string;
+      };
+    }
+  }
+  return {
+    projectId: process.env.FIREBASE_PROJECT_ID || 'campusos-839f7',
+    firestoreDatabaseId:
+      process.env.FIREBASE_DATABASE_ID ||
+      'ai-studio-campusosintellig-ceddd321-39aa-41dc-9b5c-5ea03c9d1ba3',
+  };
+}
+
+const firebaseAppletConfig = loadFirebaseAppletConfig();
+
+const adminApp = getApps().length
+  ? getApp()
+  : initializeApp({ projectId: firebaseAppletConfig.projectId });
+const adminAuth = getAuth(adminApp);
+const adminDb =
+  firebaseAppletConfig.firestoreDatabaseId &&
+  firebaseAppletConfig.firestoreDatabaseId !== '(default)'
+    ? getFirestore(adminApp, firebaseAppletConfig.firestoreDatabaseId)
+    : getFirestore(adminApp);
+
+function getGeminiClient() {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    return null;
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+interface StoredNote {
+  id: string;
+  title: string;
+  subject: string;
+  department: string;
+  fileName: string;
+  mimeType: string;
+  fileSize: number;
+  base64Data: string;
+  uploadedBy: string;
+  uploaderName: string;
+  createdAt: string;
+}
+
+interface LostFoundItem {
+  id: string;
+  type: 'lost' | 'found';
+  status: 'open' | 'resolved';
+  title: string;
+  category: string;
+  description: string;
+  location: string;
+  contactInfo: string;
+  createdBy: string;
+  reporterName: string;
+  createdAt: string;
+}
+
+const storedNotes: StoredNote[] = [];
+const lostFoundItems: LostFoundItem[] = [];
+
+export const BOOTSTRAPPED_ADMIN_EMAIL = 'sazzadhossainhridoy961@gmail.com';
+export type TrustedRole = 'student' | 'teacher' | 'admin';
+
+const ALLOWED_TRUSTED_ROLES: readonly TrustedRole[] = ['student', 'teacher', 'admin'];
+
+export interface AdminUserRecord {
+  uid: string;
+  email?: string;
+  emailVerified?: boolean;
+  customClaims?: Record<string, unknown>;
+}
+
+export interface ServerDeps {
+  verifyIdToken?: (token: string) => Promise<DecodedIdToken>;
+  getUser?: (uid: string) => Promise<AdminUserRecord>;
+  getUserByEmail?: (email: string) => Promise<AdminUserRecord>;
+  setCustomUserClaims?: (
+    uid: string,
+    claims: Record<string, unknown> | null,
+  ) => Promise<void>;
+  syncProfileRole?: (uid: string, role: TrustedRole) => Promise<boolean>;
+}
+
+interface AuthenticatedRequest extends Request {
+  authUser?: DecodedIdToken;
+}
+
+export function isBootstrappedAdmin(user: DecodedIdToken): boolean {
+  return (
+    (user.email || '').toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL &&
+    user.email_verified === true
+  );
+}
+
+export function getTrustedRole(user: DecodedIdToken): TrustedRole {
+  if (isBootstrappedAdmin(user) || user.role === 'admin') {
+    return 'admin';
+  }
+  if (user.role === 'teacher') {
+    return 'teacher';
+  }
+  return 'student';
+}
+
+export function isAdminUser(user: DecodedIdToken): boolean {
+  return getTrustedRole(user) === 'admin';
+}
+
+const BUSY_ERROR_BANGLA =
+  'সার্ভার এখন একটু ব্যস্ত আছে, অনুগ্রহ করে কয়েক সেকেন্ড পর আবার চেষ্টা করুন।';
+
+const GEMINI_MODEL_CASCADE = [
+  'gemini-2.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-4-hydrogen',
+] as const;
+
+function sleep(ms: number) {
+  return new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function getErrorDetails(err: unknown): { status: number | null; text: string } {
+  const obj =
+    err && typeof err === 'object' ? (err as Record<string, unknown>) : null;
+  const rawStatus = obj?.status ?? obj?.code ?? obj?.httpStatus;
+  const status = typeof rawStatus === 'number' ? rawStatus : null;
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  let serialized = msg;
+  if (obj) {
+    try {
+      serialized = `${msg} ${JSON.stringify(obj)}`;
+    } catch {
+      serialized = msg;
+    }
+  }
+  return { status, text: serialized };
+}
+
+function isNonRetryableGeminiError(err: unknown): boolean {
+  const { status, text } = getErrorDetails(err);
+  const upper = text.toUpperCase();
+  return (
+    status === 401 ||
+    status === 403 ||
+    upper.includes('PERMISSION_DENIED') ||
+    upper.includes('API_KEY_INVALID') ||
+    upper.includes('API KEY NOT VALID')
+  );
+}
+
+function isModelNotFoundError(err: unknown): boolean {
+  const { status, text } = getErrorDetails(err);
+  const upper = text.toUpperCase();
+  return (
+    status === 404 ||
+    upper.includes('NOT_FOUND') ||
+    upper.includes('IS NOT FOUND FOR API VERSION') ||
+    upper.includes('NO LONGER AVAILABLE')
+  );
+}
+
+function isServiceUnavailableError(err: unknown): boolean {
+  const { status, text } = getErrorDetails(err);
+  const lower = text.toLowerCase();
+  return (
+    status === 503 ||
+    status === 502 ||
+    status === 504 ||
+    lower.includes('503') ||
+    lower.includes('unavailable') ||
+    lower.includes('high demand') ||
+    lower.includes('overloaded') ||
+    lower.includes('temporarily unavailable') ||
+    lower.includes('try again later') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('econnreset') ||
+    lower.includes('etimedout') ||
+    lower.includes('fetch failed')
+  );
+}
+
+async function runGeminiWithRetry<T>(
+  task: (model: string) => Promise<T>,
+): Promise<T> {
+  const attemptPlan: Array<{ model: string; waitAfterFailureMs: number }> = [
+    { model: GEMINI_MODEL_CASCADE[0], waitAfterFailureMs: 1200 },
+    { model: GEMINI_MODEL_CASCADE[0], waitAfterFailureMs: 900 },
+    { model: GEMINI_MODEL_CASCADE[1], waitAfterFailureMs: 900 },
+    { model: GEMINI_MODEL_CASCADE[2], waitAfterFailureMs: 0 },
+  ];
+
+  let lastError: unknown;
+  for (let i = 0; i < attemptPlan.length; i += 1) {
+    const { model, waitAfterFailureMs } = attemptPlan[i];
+    try {
+      return await task(model);
+    } catch (err) {
+      lastError = err;
+      const isLastAttempt = i === attemptPlan.length - 1;
+      if (isLastAttempt) {
+        throw err;
+      }
+
+      if (isNonRetryableGeminiError(err)) {
+        throw err;
+      }
+
+      const canRetryOrFallback =
+        isServiceUnavailableError(err) || isModelNotFoundError(err);
+      if (!canRetryOrFallback) {
+        throw err;
+      }
+
+      const { status } = getErrorDetails(err);
+      console.log(
+        `Gemini transient retry on ${model} (attempt ${i + 1}/${attemptPlan.length}, status=${status ?? 'unknown'})`,
+      );
+
+      if (!isModelNotFoundError(err) && waitAfterFailureMs > 0) {
+        await sleep(waitAfterFailureMs);
+      }
+    }
+  }
+
+  throw lastError;
+}
+
+export interface HandlerResult {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+function buildGeminiErrorResult(err: unknown): HandlerResult {
+  console.error('Gemini API error:', err);
+  const { text } = getErrorDetails(err);
+  const upper = text.toUpperCase();
+
+  if (upper.includes('PERMISSION_DENIED') || upper.includes('API_KEY_INVALID')) {
+    return {
+      status: 403,
+      body: {
+        error:
+          'Gemini API key is invalid or missing. Check GEMINI_API_KEY in Settings > Secrets.',
+      },
+    };
+  }
+
+  if (isServiceUnavailableError(err) || isModelNotFoundError(err)) {
+    return {
+      status: 503,
+      body: { error: BUSY_ERROR_BANGLA },
+    };
+  }
+
+  return {
+    status: 500,
+    body: { error: BUSY_ERROR_BANGLA },
+  };
+}
+
+function handleGeminiError(err: unknown, res: Response) {
+  const result = buildGeminiErrorResult(err);
+  res.status(result.status).json(result.body);
+}
+
+export async function verifyBearerTokenFromHeader(
+  authHeader: string | undefined,
+  verifyToken: (token: string) => Promise<DecodedIdToken> = (token) =>
+    adminAuth.verifyIdToken(token),
+): Promise<
+  | { ok: true; user: DecodedIdToken }
+  | { ok: false; status: number; error: string }
+> {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Authentication required. Please sign in.',
+    };
+  }
+
+  const token = authHeader.slice('Bearer '.length).trim();
+  if (!token) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Invalid authentication token.',
+    };
+  }
+
+  try {
+    const decoded = await verifyToken(token);
+    return { ok: true, user: decoded };
+  } catch (err) {
+    console.error('Firebase token verification error:', err);
+    return {
+      ok: false,
+      status: 401,
+      error: 'Session expired or invalid. Please sign in again.',
+    };
+  }
+}
+
+export async function executeNoticeSummarize(rawBody: unknown): Promise<HandlerResult> {
+  const ai = getGeminiClient();
+  if (!ai) {
+    return {
+      status: 503,
+      body: {
+        error: 'GEMINI_API_KEY is not configured. Add it in Settings > Secrets.',
+      },
+    };
+  }
+
+  const { title, content } = (rawBody ?? {}) as {
+    title?: unknown;
+    content?: unknown;
+  };
+  if (
+    typeof title !== 'string' ||
+    typeof content !== 'string' ||
+    !title.trim() ||
+    !content.trim()
+  ) {
+    return {
+      status: 400,
+      body: { error: 'Notice title and content are required.' },
+    };
+  }
+
+  if (title.length > 500 || content.length > 20000) {
+    return {
+      status: 400,
+      body: { error: 'Notice content exceeds maximum allowed length.' },
+    };
+  }
+
+  try {
+    const response = await runGeminiWithRetry((model) =>
+      ai.models.generateContent({
+        model,
+        contents: `Summarize this official campus notice clearly for students and faculty.\n\nTitle: ${title.trim()}\n\nContent:\n${content.trim()}`,
+        config: {
+          systemInstruction:
+            'You are an academic campus assistant for Bangladesh Sweden Polytechnic Institute (BSPI), Kaptai. Extract an accurate, concise summary, key bullet points, and concrete action items or deadlines from the notice. Do not invent facts not present in the notice. Write in clear, natural Bengali if the notice is in Bengali or if helpful for BSPI students, otherwise match the notice clarity concisely.',
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              summary: {
+                type: Type.STRING,
+                description:
+                  'A crisp 1-2 sentence executive summary of the notice.',
+              },
+              keyPoints: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: '3 to 5 concise key points from the notice.',
+              },
+              actionItems: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description:
+                  'Specific deadlines, required actions, or dates mentioned (empty array if none).',
+              },
+            },
+            required: ['summary', 'keyPoints', 'actionItems'],
+          },
+        },
+      }),
+    );
+
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as Record<
+      string,
+      unknown
+    >;
+    return { status: 200, body: parsed };
+  } catch (err) {
+    return buildGeminiErrorResult(err);
+  }
+}
+
+export async function executeCampusChat(
+  authUser: DecodedIdToken,
+  rawBody: unknown,
+): Promise<HandlerResult> {
+  const ai = getGeminiClient();
+  if (!ai) {
+    return {
+      status: 503,
+      body: {
+        error: 'GEMINI_API_KEY is not configured. Add it in Settings > Secrets.',
+      },
+    };
+  }
+
+  const { messages, context } = (rawBody ?? {}) as {
+    messages?: unknown;
+    context?: {
+      profile?: Record<string, unknown>;
+      notices?: unknown;
+      routines?: unknown;
+    };
+  };
+  if (!Array.isArray(messages) || messages.length === 0) {
+    return {
+      status: 400,
+      body: { error: 'At least one chat message is required.' },
+    };
+  }
+
+  const sanitizedMessages = messages
+    .filter(
+      (m): m is { role: 'user' | 'assistant'; text: string } =>
+        Boolean(m) &&
+        typeof m === 'object' &&
+        ((m as { role?: unknown }).role === 'user' ||
+          (m as { role?: unknown }).role === 'assistant') &&
+        typeof (m as { text?: unknown }).text === 'string' &&
+        (m as { text: string }).text.trim().length > 0,
+    )
+    .slice(-20);
+
+  const latest = sanitizedMessages[sanitizedMessages.length - 1];
+  if (!latest || latest.role !== 'user') {
+    return {
+      status: 400,
+      body: { error: 'Latest message must be from the user.' },
+    };
+  }
+
+  const verifiedRole = getTrustedRole(authUser);
+  const profileText = context?.profile
+    ? `Current User: ${String(context.profile.full_name || 'Campus Member')} | Role: ${verifiedRole} | Technology/Department: ${String(context.profile.department || 'General')} | Shift: ${String(context.profile.shift || 'Not specified')} | Semester: ${String(context.profile.semester || 'Not specified')}`
+    : `Current User: Campus Member | Role: ${verifiedRole}`;
+
+  const noticesList = Array.isArray(context?.notices)
+    ? context.notices
+        .slice(0, 20)
+        .map(
+          (n: {
+            title?: string;
+            content?: string;
+            category?: string;
+            is_urgent?: boolean;
+            created_at?: string;
+          }) =>
+            `- [${n.created_at ? new Date(n.created_at).toLocaleDateString() : 'Recent'}] [${n.is_urgent ? 'URGENT · ' : ''}${String(n.category || 'General')}] ${String(n.title || '')}: ${String(n.content || '').slice(0, 500)}`,
+        )
+        .join('\n')
+    : '';
+
+  const routinesList = Array.isArray(context?.routines)
+    ? context.routines
+        .slice(0, 40)
+        .map(
+          (r: {
+            day?: string;
+            time_slot?: string;
+            subject?: string;
+            teacher_name?: string;
+            room?: string;
+            department?: string;
+            shift?: string;
+            semester?: string;
+          }) =>
+            `- ${String(r.day || '')} | ${String(r.time_slot || '')} | ${String(r.subject || '')} | Instructor: ${String(r.teacher_name || '')} | Room: ${String(r.room || '')} | Tech: ${String(r.department || '')} | Shift: ${String(r.shift || '1st Shift')} | Semester: ${String(r.semester || 'N/A')}`,
+        )
+        .join('\n')
+    : '';
+
+  const campusKnowledge = formatCampusKnowledgeForAI();
+  const nowDhaka = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Dhaka',
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  }).format(new Date());
+
+  const systemInstruction = `You are the official BSPI AI Campus Assistant for Bangladesh Sweden Polytechnic Institute (BSPI), Kaptai (${CAMPUS_LINKS.officialWebsite}). You help BSPI students, teachers, and administrators with class routines, shift schedules (1st Shift & 2nd Shift), BTEB Probidhan-2022 booklists/subject codes, academic rules, and official notices.
+
+Current Date & Day in Bangladesh (Asia/Dhaka): ${nowDhaka}
+${profileText}
+
+${campusKnowledge}
+
+Live CampusOS Notices (from Firestore):
+${noticesList || 'No notices currently posted in CampusOS.'}
+
+Live CampusOS Class Routines (from Firestore):
+${routinesList || 'No class routines currently scheduled in CampusOS.'}
+
+Strict BSPI 6-Technology Scope Rule (CRITICAL):
+- BSPI Kaptai offers STRICTLY ONLY these 6 technologies:
+  1. Computer Science & Technology (85)
+  2. Electrical Technology (67)
+  3. Mechanical Technology (70)
+  4. Automobile Technology (62)
+  5. Construction Technology (88)
+  6. Civil (Wood) Technology (65)
+- Remember: There is NO standalone "Civil Technology (64)", "Electronics", "Architecture", "Power", "Textile", or any other technology at BSPI. Only "Civil (Wood) Technology (65)" and "Construction Technology (88)" exist.
+- If a user asks about books, syllabus, or subjects of ANY technology outside BSPI's 6 departments (for example: standalone Civil Technology, Architecture, Electronics, Textile, RAC, etc.), NEVER invent or provide booklists for that non-BSPI department. Instead, politely explain in simple Bengali that ওই টেকনোলজিটি BSPI কাপ্তাই-এর নির্ধারিত ৬টি ডিপার্টমেন্টের অন্তর্ভুক্ত নয়, list BSPI's 6 technologies clearly, and invite them to ask about Probidhan-2022 subjects/booklists for any of those 6 departments (or check ${CAMPUS_LINKS.booklists}).
+
+Language & Formatting Rules (CRITICAL):
+- ALWAYS reply in simple, fluent, warm, and polite Bengali (সহজ, প্রাঞ্জল ও ভদ্র বাংলায় উত্তর দাও).
+- If the user writes in Bengali OR in Banglish (Bengali written using English/Latin letters, such as "amar ajke ki class ache?", "cst 4th semester er booklist dao", "1st shift er routine dao"), understand the Banglish accurately and ALWAYS respond in Bengali script (বাংলা অক্ষরে).
+- Even if the user asks a regular question in English, reply in natural Bengali unless the user EXPLICITLY requests English (e.g., "answer in English", "reply in English", "write in English").
+- Use clean Markdown formatting (**bold** for subject codes, times, subjects, room numbers, shifts, and important dates; clean bullet lists or numbered steps) so answers render neatly inside cards.
+
+Source Priority & Strict Honesty Rules (MOST IMPORTANT):
+1. Prioritize the BSPI Campus Knowledge Base above (including ${CAMPUS_LINKS.officialWebsite}, ${CAMPUS_LINKS.btebWebsite}, and ${CAMPUS_LINKS.booklists}) and the Live CampusOS Notices & Class Routines provided above as your primary source of truth.
+2. When the user asks about classes, schedule, or Probidhan-2022 subjects, prioritize their own Technology/Department, Shift, and Semester unless they ask about another of the 6 BSPI departments or semesters.
+3. NEVER invent, guess, or fabricate any notice, exam date, form fill-up deadline, result date, class time, teacher name, room number, or unverified subject code that is NOT explicitly present in the Live CampusOS Notices, Live Class Routines, or Campus Knowledge Base above.
+4. If the requested specific notice, exam date, routine, or live campus update is missing from the data above, honestly and politely tell the user in Bengali:
+   - তথ্যটি বর্তমানে CampusOS সিস্টেমে পাওয়া যায়নি (বা যুক্ত করা হয়নি)।
+   - যাচাই করার জন্য সরাসরি BSPI-এর অফিশিয়াল ওয়েবসাইট [bspi.polytech.gov.bd](${CAMPUS_LINKS.officialWebsite}), নোটিশ বোর্ড (${CAMPUS_LINKS.officialNotices}), অথবা প্রবিধান ২০২২ বুকলিস্ট পোর্টাল [btebresultszone.com/bn/booklists](${CAMPUS_LINKS.booklists}) দেখতে এবং প্রয়োজনে সংশ্লিষ্ট ডিপার্টমেন্ট অফিসে যোগাযোগ করতে পরামর্শ দাও।`;
+
+  try {
+    const history = sanitizedMessages.slice(0, -1).map((m) => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: m.text.slice(0, 4000) }],
+    }));
+
+    const response = await runGeminiWithRetry(async (model) => {
+      const chat = ai.chats.create({
+        model,
+        config: { systemInstruction },
+        history,
+      });
+
+      return chat.sendMessage({
+        message: latest.text.slice(0, 4000),
+      });
+    });
+
+    return {
+      status: 200,
+      body: {
+        reply:
+          response.text?.trim() ||
+          'দুঃখিত, এই মুহূর্তে উত্তর তৈরি করা যায়নি। অনুগ্রহ করে আবার প্রশ্ন করুন।',
+      },
+    };
+  } catch (err) {
+    return buildGeminiErrorResult(err);
+  }
+}
+
+export async function executeAdminSetRole(
+  caller: DecodedIdToken,
+  rawBody: unknown,
+  deps: Pick<
+    ServerDeps,
+    'getUser' | 'getUserByEmail' | 'setCustomUserClaims' | 'syncProfileRole'
+  > = {},
+): Promise<HandlerResult> {
+  if (!isAdminUser(caller)) {
+    return {
+      status: 403,
+      body: { error: 'Administrator privileges are required.' },
+    };
+  }
+
+  const getUser = deps.getUser ?? ((uid: string) => adminAuth.getUser(uid));
+  const getUserByEmail =
+    deps.getUserByEmail ?? ((email: string) => adminAuth.getUserByEmail(email));
+  const setCustomUserClaims =
+    deps.setCustomUserClaims ??
+    ((uid: string, claims: Record<string, unknown> | null) =>
+      adminAuth.setCustomUserClaims(uid, claims));
+  const syncProfileRole =
+    deps.syncProfileRole ??
+    (async (uid: string, role: TrustedRole): Promise<boolean> => {
+      try {
+        const docRef = adminDb.collection('profiles').doc(uid);
+        const snap = await docRef.get();
+        if (!snap.exists) {
+          return false;
+        }
+        await docRef.update({ role });
+        return true;
+      } catch (err) {
+        console.warn('Could not sync Firestore profile role display field:', err);
+        return false;
+      }
+    });
+
+  const { uid, email, role } = (rawBody ?? {}) as {
+    uid?: unknown;
+    email?: unknown;
+    role?: unknown;
+  };
+
+  if (
+    typeof role !== 'string' ||
+    !ALLOWED_TRUSTED_ROLES.includes(role as TrustedRole)
+  ) {
+    return {
+      status: 400,
+      body: { error: 'Role must be student, teacher, or admin.' },
+    };
+  }
+  const nextRole = role as TrustedRole;
+
+  const targetUid = typeof uid === 'string' ? uid.trim() : '';
+  const targetEmail =
+    typeof email === 'string' ? email.trim().toLowerCase() : '';
+  if (!targetUid && !targetEmail) {
+    return {
+      status: 400,
+      body: { error: 'Target user uid or email is required.' },
+    };
+  }
+
+  let targetUser: AdminUserRecord;
+  try {
+    targetUser = targetUid
+      ? await getUser(targetUid)
+      : await getUserByEmail(targetEmail);
+  } catch (err) {
+    const code =
+      err && typeof err === 'object' ? (err as { code?: unknown }).code : undefined;
+    if (code === 'auth/user-not-found') {
+      return {
+        status: 404,
+        body: { error: 'Target user account was not found.' },
+      };
+    }
+    console.error('Failed to look up target user for role assignment:', err);
+    return {
+      status: 500,
+      body: {
+        error:
+          'Failed to look up user account. Verify Firebase Admin SDK IAM permissions.',
+      },
+    };
+  }
+
+  if (targetUser.uid === caller.uid) {
+    return {
+      status: 403,
+      body: { error: 'Users cannot modify their own role or privilege claims.' },
+    };
+  }
+
+  if (
+    (targetUser.email || '').toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL &&
+    nextRole !== 'admin'
+  ) {
+    return {
+      status: 403,
+      body: { error: 'The bootstrapped administrator account cannot be demoted.' },
+    };
+  }
+
+  try {
+    const nextClaims: Record<string, unknown> = {
+      ...(targetUser.customClaims ?? {}),
+      role: nextRole,
+    };
+    await setCustomUserClaims(targetUser.uid, nextClaims);
+  } catch (err) {
+    console.error('Failed to set Firebase custom user claims:', err);
+    return {
+      status: 500,
+      body: {
+        error:
+          'Failed to assign trusted role claim. Verify Firebase Admin SDK IAM permissions.',
+      },
+    };
+  }
+
+  const profileSynced = await syncProfileRole(targetUser.uid, nextRole);
+  return {
+    status: 200,
+    body: {
+      uid: targetUser.uid,
+      email: targetUser.email ?? null,
+      role: nextRole,
+      profileSynced,
+    },
+  };
+}
+
+export function createExpressApp(deps: ServerDeps = {}) {
+  const verifyIdToken =
+    deps.verifyIdToken ?? ((token: string) => adminAuth.verifyIdToken(token));
+  const getUser =
+    deps.getUser ?? ((uid: string) => adminAuth.getUser(uid));
+  const getUserByEmail =
+    deps.getUserByEmail ?? ((email: string) => adminAuth.getUserByEmail(email));
+  const setCustomUserClaims =
+    deps.setCustomUserClaims ??
+    ((uid: string, claims: Record<string, unknown> | null) =>
+      adminAuth.setCustomUserClaims(uid, claims));
+  const syncProfileRole =
+    deps.syncProfileRole ??
+    (async (uid: string, role: TrustedRole): Promise<boolean> => {
+      try {
+        const docRef = adminDb.collection('profiles').doc(uid);
+        const snap = await docRef.get();
+        if (!snap.exists) {
+          return false;
+        }
+        await docRef.update({ role });
+        return true;
+      } catch (err) {
+        console.warn('Could not sync Firestore profile role display field:', err);
+        return false;
+      }
+    });
+
+  async function requireFirebaseAuth(
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction,
+  ) {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      res.status(401).json({ error: 'Authentication required. Please sign in.' });
+      return;
+    }
+
+    const token = authHeader.slice('Bearer '.length).trim();
+    if (!token) {
+      res.status(401).json({ error: 'Invalid authentication token.' });
+      return;
+    }
+
+    try {
+      const decoded = await verifyIdToken(token);
+      req.authUser = decoded;
+      next();
+    } catch (err) {
+      console.error('Firebase token verification error:', err);
+      res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
+    }
+  }
+
+  function requireAdmin(
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction,
+  ) {
+    if (!req.authUser || !isAdminUser(req.authUser)) {
+      res.status(403).json({ error: 'Administrator privileges are required.' });
+      return;
+    }
+    next();
+  }
+
+  const app = express();
+  app.use(express.json({ limit: '25mb' }));
+
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ ok: true });
+  });
+
+  // 0. Trusted Role Management (Admin Custom Claims)
+  app.post(
+    '/api/admin/set-role',
+    requireFirebaseAuth,
+    requireAdmin,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const result = await executeAdminSetRole(req.authUser!, req.body, {
+        getUser,
+        getUserByEmail,
+        setCustomUserClaims,
+        syncProfileRole,
+      });
+      res.status(result.status).json(result.body);
+    },
+  );
+
+  // 1. Summarize Campus Notice using Gemini AI
+  app.post(
+    '/api/ai/summarize',
+    requireFirebaseAuth,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const result = await executeNoticeSummarize(req.body);
+      res.status(result.status).json(result.body);
+    },
+  );
+
+  // 2. AI Campus Assistant Chat (grounded in live notices and class routines)
+  app.post(
+    '/api/ai/chat',
+    requireFirebaseAuth,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const result = await executeCampusChat(req.authUser!, req.body);
+      res.status(result.status).json(result.body);
+    },
+  );
+
+  // 3. PDF Notes Library & Gemini AI Q&A
+  app.get('/api/notes', requireFirebaseAuth, (_req: AuthenticatedRequest, res: Response) => {
+    const summaries = storedNotes.map(
+      ({ base64Data: _omit, ...meta }) => meta,
+    );
+    res.json({ notes: summaries });
+  });
+
+  app.post('/api/notes', requireFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
+    const { title, subject, department, fileName, mimeType, base64Data, uploaderName } =
+      req.body ?? {};
+
+    if (
+      typeof title !== 'string' ||
+      typeof subject !== 'string' ||
+      typeof department !== 'string' ||
+      typeof fileName !== 'string' ||
+      typeof mimeType !== 'string' ||
+      typeof base64Data !== 'string' ||
+      !title.trim() ||
+      !subject.trim() ||
+      !base64Data.trim()
+    ) {
+      res.status(400).json({ error: 'Missing required study document fields.' });
+      return;
+    }
+
+    const allowedMimeTypes = new Set([
+      'application/pdf',
+      'text/plain',
+      'text/markdown',
+    ]);
+    if (!allowedMimeTypes.has(mimeType)) {
+      res.status(400).json({
+        error: 'Only PDF, plain text, and markdown files are supported.',
+      });
+      return;
+    }
+
+    const approxBytes = Math.floor((base64Data.length * 3) / 4);
+    if (approxBytes > 15 * 1024 * 1024) {
+      res.status(400).json({ error: 'File exceeds the 15 MB size limit.' });
+      return;
+    }
+
+    if (storedNotes.length >= 30) {
+      storedNotes.pop();
+    }
+
+    const note: StoredNote = {
+      id: crypto.randomUUID(),
+      title: title.trim().slice(0, 140),
+      subject: subject.trim().slice(0, 100),
+      department: department.trim().slice(0, 100),
+      fileName: fileName.trim().slice(0, 160),
+      mimeType,
+      fileSize: approxBytes,
+      base64Data,
+      uploadedBy: req.authUser!.uid,
+      uploaderName:
+        typeof uploaderName === 'string' && uploaderName.trim()
+          ? uploaderName.trim().slice(0, 100)
+          : req.authUser!.email || 'Campus Member',
+      createdAt: new Date().toISOString(),
+    };
+
+    storedNotes.unshift(note);
+    const { base64Data: _omit, ...meta } = note;
+    res.status(201).json({ note: meta });
+  });
+
+  app.get(
+    '/api/notes/:id/file',
+    requireFirebaseAuth,
+    (req: AuthenticatedRequest, res: Response) => {
+      const note = storedNotes.find((n) => n.id === req.params.id);
+      if (!note) {
+        res.status(404).json({ error: 'Document not found.' });
+        return;
+      }
+      const buffer = Buffer.from(note.base64Data, 'base64');
+      res.setHeader('Content-Type', note.mimeType);
+      res.setHeader(
+        'Content-Disposition',
+        `inline; filename="${note.fileName.replace(/["\r\n]/g, '')}"`,
+      );
+      res.send(buffer);
+    },
+  );
+
+  app.delete(
+    '/api/notes/:id',
+    requireFirebaseAuth,
+    (req: AuthenticatedRequest, res: Response) => {
+      const idx = storedNotes.findIndex((n) => n.id === req.params.id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Document not found.' });
+        return;
+      }
+      const note = storedNotes[idx];
+      if (note.uploadedBy !== req.authUser!.uid && !isAdminUser(req.authUser!)) {
+        res.status(403).json({ error: 'You do not have permission to delete this note.' });
+        return;
+      }
+      storedNotes.splice(idx, 1);
+      res.json({ deleted: true });
+    },
+  );
+
+  app.post(
+    '/api/ai/pdf-qa',
+    requireFirebaseAuth,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error: 'GEMINI_API_KEY is not configured. Add it in Settings > Secrets.',
+        });
+        return;
+      }
+
+      const { noteId, question } = req.body ?? {};
+      if (typeof noteId !== 'string' || typeof question !== 'string' || !question.trim()) {
+        res.status(400).json({ error: 'Document ID and question are required.' });
+        return;
+      }
+
+      const note = storedNotes.find((n) => n.id === noteId);
+      if (!note) {
+        res.status(404).json({ error: 'Study document not found.' });
+        return;
+      }
+
+      try {
+        const docPart = {
+          inlineData: {
+            mimeType: note.mimeType,
+            data: note.base64Data,
+          },
+        };
+        const promptPart = {
+          text: `Document Title: ${note.title} (${note.subject} - ${note.department})\n\nStudent Question: ${question.trim().slice(0, 3000)}`,
+        };
+
+        const response = await runGeminiWithRetry((model) =>
+          ai.models.generateContent({
+            model,
+            contents: { parts: [docPart, promptPart] },
+            config: {
+              systemInstruction:
+                'You are an expert academic study tutor for BSPI students. Answer questions strictly based on the attached study document. Cite specific sections, definitions, or formulas from the document when helpful, and clearly note if the document does not cover part of the question. Respond in clear, polite Bengali if the user asks in Bengali or Banglish (unless they explicitly ask for English).',
+            },
+          }),
+        );
+
+        res.json({
+          answer:
+            response.text?.trim() ||
+            'দুঃখিত, ডকুমেন্ট থেকে উত্তর তৈরি করা যায়নি।',
+        });
+      } catch (err) {
+        handleGeminiError(err, res);
+      }
+    },
+  );
+
+  // 4. Lost & Found Board API
+  app.get(
+    '/api/lost-found',
+    requireFirebaseAuth,
+    (_req: AuthenticatedRequest, res: Response) => {
+      res.json({ items: lostFoundItems });
+    },
+  );
+
+  app.post(
+    '/api/lost-found',
+    requireFirebaseAuth,
+    (req: AuthenticatedRequest, res: Response) => {
+      const { type, title, category, description, location, contactInfo, reporterName } =
+        req.body ?? {};
+
+      if (
+        (type !== 'lost' && type !== 'found') ||
+        typeof title !== 'string' ||
+        typeof description !== 'string' ||
+        typeof location !== 'string' ||
+        !title.trim() ||
+        !description.trim() ||
+        !location.trim()
+      ) {
+        res.status(400).json({ error: 'Type, title, description, and location are required.' });
+        return;
+      }
+
+      const item: LostFoundItem = {
+        id: crypto.randomUUID(),
+        type,
+        status: 'open',
+        title: title.trim().slice(0, 120),
+        category:
+          typeof category === 'string' && category.trim()
+            ? category.trim().slice(0, 60)
+            : 'General',
+        description: description.trim().slice(0, 1000),
+        location: location.trim().slice(0, 120),
+        contactInfo:
+          typeof contactInfo === 'string' && contactInfo.trim()
+            ? contactInfo.trim().slice(0, 140)
+            : req.authUser!.email || 'Campus Helpdesk',
+        createdBy: req.authUser!.uid,
+        reporterName:
+          typeof reporterName === 'string' && reporterName.trim()
+            ? reporterName.trim().slice(0, 100)
+            : req.authUser!.email || 'Campus Member',
+        createdAt: new Date().toISOString(),
+      };
+
+      lostFoundItems.unshift(item);
+      res.status(201).json({ item });
+    },
+  );
+
+  app.patch(
+    '/api/lost-found/:id',
+    requireFirebaseAuth,
+    (req: AuthenticatedRequest, res: Response) => {
+      const item = lostFoundItems.find((i) => i.id === req.params.id);
+      if (!item) {
+        res.status(404).json({ error: 'Item not found.' });
+        return;
+      }
+      if (item.createdBy !== req.authUser!.uid && !isAdminUser(req.authUser!)) {
+        res.status(403).json({ error: 'Only the reporter or an admin can update this item.' });
+        return;
+      }
+      const { status } = req.body ?? {};
+      if (status !== 'open' && status !== 'resolved') {
+        res.status(400).json({ error: 'Status must be open or resolved.' });
+        return;
+      }
+      item.status = status;
+      res.json({ item });
+    },
+  );
+
+  app.delete(
+    '/api/lost-found/:id',
+    requireFirebaseAuth,
+    (req: AuthenticatedRequest, res: Response) => {
+      const idx = lostFoundItems.findIndex((i) => i.id === req.params.id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Item not found.' });
+        return;
+      }
+      const item = lostFoundItems[idx];
+      if (item.createdBy !== req.authUser!.uid && !isAdminUser(req.authUser!)) {
+        res.status(403).json({ error: 'Only the reporter or an admin can delete this item.' });
+        return;
+      }
+      lostFoundItems.splice(idx, 1);
+      res.json({ deleted: true });
+    },
+  );
+
+  return app;
+}

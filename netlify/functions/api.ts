@@ -1,5 +1,5 @@
 import serverless from 'serverless-http';
-import { createExpressApp } from '../../server.ts';
+import { createExpressApp } from '../../serverApp.ts';
 
 const app = createExpressApp();
 const expressHandler = serverless(app, {

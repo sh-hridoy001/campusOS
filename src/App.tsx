@@ -1,9 +1,12 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
   Building2,
   CalendarDays,
+  Camera,
+  GraduationCap,
+  IdCard,
   LayoutDashboard,
   LogOut,
   Megaphone,
@@ -11,6 +14,11 @@ import {
   MessageSquare,
   PackageSearch,
   RefreshCw,
+  ShieldCheck,
+  Trash2,
+  UserCheck,
+  UserCircle2,
+  Users,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
@@ -18,12 +26,14 @@ import { onIdTokenChanged, signOut, type User } from 'firebase/auth';
 import {
   collection,
   doc,
+  getDoc,
   onSnapshot,
   orderBy,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   auth,
@@ -35,14 +45,23 @@ import {
   timestampToIso,
 } from './lib/firebase';
 import { fetchLostFoundItems, fetchStudyNotes } from './lib/api';
+import { parseBspiDepartmentStrict } from './lib/bspiImport';
+import { compressProfileImage } from './lib/imageUtils';
 import { BSPI_INSTITUTE } from './data/bspi';
 import {
+  BLOOD_GROUPS,
   BSPI_DEPARTMENTS,
+  FACULTY_SHIFTS,
   NOTICE_CATEGORIES,
   SEMESTERS,
   SHIFTS,
+  TEACHER_DESIGNATIONS,
   type ActiveTab,
+  type BspiDepartmentName,
+  type CampusFacultyRecord,
+  type CampusStudentRecord,
   type ClassRoutine,
+  type FacultyShiftType,
   type LostFoundReport,
   type Notice,
   type NoticeCategory,
@@ -53,10 +72,19 @@ import {
   type UserRole,
 } from './types';
 import { AuthScreen } from './components/AuthScreen';
+import {
+  AvatarBadge,
+  BioDataModal,
+  type SelectedBioTarget,
+} from './components/BioDataModal';
+import { ProfileBioModal } from './components/ProfileBioModal';
 import { OverviewPanel } from './components/OverviewPanel';
 import { NoticesPanel } from './components/NoticesPanel';
 import { RoutinesPanel } from './components/RoutinesPanel';
 import { DirectoryPanel } from './components/DirectoryPanel';
+import { CampusDirectoryPanel } from './components/CampusDirectoryPanel';
+import { TeacherPanel } from './components/TeacherPanel';
+import { AdminPanel } from './components/AdminPanel';
 import { AssistantPanel } from './components/AssistantPanel';
 import { NotesPanel } from './components/NotesPanel';
 import { LostFoundPanel } from './components/LostFoundPanel';
@@ -80,28 +108,70 @@ export function resolveTrustedRoleFromToken(
   return 'student';
 }
 
-const NAV_ITEMS: Array<{
+interface NavItemConfig {
   id: ActiveTab;
   label: string;
   shortLabel: string;
   icon: React.ComponentType<{ className?: string }>;
-}> = [
-  { id: 'overview', label: 'Overview', shortLabel: 'Home', icon: LayoutDashboard },
-  { id: 'notices', label: 'Notices', shortLabel: 'Notices', icon: Megaphone },
-  { id: 'routines', label: 'Class Routines', shortLabel: 'Routine', icon: CalendarDays },
-  { id: 'directory', label: 'BSPI & BTEB Hub', shortLabel: 'Resources', icon: Building2 },
-  { id: 'assistant', label: 'AI Assistant', shortLabel: 'AI Chat', icon: MessageSquare },
-  { id: 'notes', label: 'PDF Notes', shortLabel: 'PDFs', icon: BookOpen },
-  { id: 'lost-found', label: 'Lost & Found', shortLabel: 'Lost/Found', icon: PackageSearch },
-];
+  group: string;
+}
 
-const MOBILE_BOTTOM_TABS: ActiveTab[] = [
-  'overview',
-  'notices',
-  'routines',
-  'directory',
-  'assistant',
-];
+function getRoleNavItems(role: UserRole): NavItemConfig[] {
+  if (role === 'admin') {
+    return [
+      { id: 'admin-panel', label: 'অ্যাডমিন প্যানেল', shortLabel: 'অ্যাডমিন', icon: ShieldCheck, group: 'অ্যাডমিন ও ম্যানেজমেন্ট' },
+      { id: 'overview', label: 'ক্যাম্পাস ওভারভিউ', shortLabel: 'হোম', icon: LayoutDashboard, group: 'অ্যাডমিন ও ম্যানেজমেন্ট' },
+      { id: 'notices', label: 'নোটিশ ম্যানেজমেন্ট', shortLabel: 'নোটিশ', icon: Megaphone, group: 'অ্যাডমিন ও ম্যানেজমেন্ট' },
+      { id: 'routines', label: 'রুটিন ম্যানেজমেন্ট', shortLabel: 'রুটিন', icon: CalendarDays, group: 'অ্যাডমিন ও ম্যানেজমেন্ট' },
+      { id: 'campus-directory', label: 'ক্যাম্পাস ডিরেক্টরি', shortLabel: 'ডিরেক্টরি', icon: Users, group: 'সবার জন্য ক্যাম্পাস পোর্টাল' },
+      { id: 'directory', label: 'বুকলিস্ট ও BTEB', shortLabel: 'বুকলিস্ট', icon: Building2, group: 'সবার জন্য ক্যাম্পাস পোর্টাল' },
+      { id: 'assistant', label: 'AI অ্যাসিস্ট্যান্ট', shortLabel: 'AI চ্যাট', icon: MessageSquare, group: 'সবার জন্য ক্যাম্পাস পোর্টাল' },
+      { id: 'notes', label: 'PDF নোটস', shortLabel: 'PDF', icon: BookOpen, group: 'সবার জন্য ক্যাম্পাস পোর্টাল' },
+      { id: 'lost-found', label: 'হারানো ও পাওয়া', shortLabel: 'হারানো', icon: PackageSearch, group: 'সবার জন্য ক্যাম্পাস পোর্টাল' },
+    ];
+  }
+
+  if (role === 'teacher') {
+    return [
+      { id: 'teacher-panel', label: 'শিক্ষক প্যানেল', shortLabel: 'শিক্ষক', icon: GraduationCap, group: 'শিক্ষক ওয়ার্কস্পেস' },
+      { id: 'overview', label: 'ক্যাম্পাস ওভারভিউ', shortLabel: 'হোম', icon: LayoutDashboard, group: 'শিক্ষক ওয়ার্কস্পেস' },
+      { id: 'routines', label: 'ক্লাস রুটিন', shortLabel: 'রুটিন', icon: CalendarDays, group: 'শিক্ষক ওয়ার্কস্পেস' },
+      { id: 'notices', label: 'নোটিশ বোর্ড', shortLabel: 'নোটিশ', icon: Megaphone, group: 'শিক্ষক ওয়ার্কস্পেস' },
+      { id: 'campus-directory', label: 'ক্যাম্পাস ডিরেক্টরি', shortLabel: 'ডিরেক্টরি', icon: Users, group: 'ক্যাম্পাস রিসোর্স' },
+      { id: 'directory', label: 'বুকলিস্ট ও BTEB', shortLabel: 'বুকলিস্ট', icon: Building2, group: 'ক্যাম্পাস রিসোর্স' },
+      { id: 'assistant', label: 'AI অ্যাসিস্ট্যান্ট', shortLabel: 'AI চ্যাট', icon: MessageSquare, group: 'ক্যাম্পাস রিসোর্স' },
+      { id: 'notes', label: 'PDF নোটস', shortLabel: 'PDF', icon: BookOpen, group: 'ক্যাম্পাস রিসোর্স' },
+      { id: 'lost-found', label: 'হারানো ও পাওয়া', shortLabel: 'হারানো', icon: PackageSearch, group: 'ক্যাম্পাস রিসোর্স' },
+    ];
+  }
+
+  return [
+    { id: 'overview', label: 'শিক্ষার্থী ওভারভিউ', shortLabel: 'হোম', icon: LayoutDashboard, group: 'শিক্ষার্থী প্যানেল' },
+    { id: 'routines', label: 'ক্লাস রুটিন', shortLabel: 'রুটিন', icon: CalendarDays, group: 'শিক্ষার্থী প্যানেল' },
+    { id: 'notices', label: 'নোটিশ বোর্ড', shortLabel: 'নোটিশ', icon: Megaphone, group: 'শিক্ষার্থী প্যানেল' },
+    { id: 'directory', label: 'বুকলিস্ট ও BTEB', shortLabel: 'বুকলিস্ট', icon: Building2, group: 'শিক্ষার্থী প্যানেল' },
+    { id: 'campus-directory', label: 'ক্যাম্পাস ডিরেক্টরি', shortLabel: 'ডিরেক্টরি', icon: Users, group: 'ক্যাম্পাস পোর্টাল' },
+    { id: 'assistant', label: 'AI অ্যাসিস্ট্যান্ট', shortLabel: 'AI চ্যাট', icon: MessageSquare, group: 'ক্যাম্পাস পোর্টাল' },
+    { id: 'notes', label: 'PDF নোটস', shortLabel: 'PDF', icon: BookOpen, group: 'ক্যাম্পাস পোর্টাল' },
+    { id: 'lost-found', label: 'হারানো ও পাওয়া', shortLabel: 'হারানো', icon: PackageSearch, group: 'ক্যাম্পাস পোর্টাল' },
+  ];
+}
+
+function getMobileBottomTabs(role: UserRole): ActiveTab[] {
+  if (role === 'admin') {
+    return ['admin-panel', 'overview', 'campus-directory', 'notices', 'routines'];
+  }
+  if (role === 'teacher') {
+    return ['teacher-panel', 'overview', 'campus-directory', 'notices', 'routines'];
+  }
+  return ['overview', 'routines', 'campus-directory', 'directory', 'assistant'];
+}
+
+const ROLE_LABEL_BN: Record<UserRole, string> = {
+  student: 'শিক্ষার্থী প্যানেল',
+  teacher: 'শিক্ষক প্যানেল',
+  admin: 'অ্যাডমিন প্যানেল',
+};
 
 function safeHandleFirestoreError(
   error: unknown,
@@ -118,6 +188,12 @@ function safeHandleFirestoreError(
 
 function normalizeShift(val: unknown): ShiftType | undefined {
   return val === '1st Shift' || val === '2nd Shift' ? val : undefined;
+}
+
+function normalizeFacultyShift(val: unknown): FacultyShiftType | undefined {
+  return val === '1st Shift' || val === '2nd Shift' || val === 'Both Shifts'
+    ? val
+    : undefined;
 }
 
 function normalizeSemester(val: unknown): SemesterType | undefined {
@@ -157,18 +233,45 @@ export default function App() {
   const [routines, setRoutines] = useState<ClassRoutine[]>([]);
   const [notes, setNotes] = useState<StudyNoteMeta[]>([]);
   const [lostFound, setLostFound] = useState<LostFoundReport[]>([]);
+  const [campusStudents, setCampusStudents] = useState<CampusStudentRecord[]>([]);
+  const [campusFaculty, setCampusFaculty] = useState<CampusFacultyRecord[]>([]);
+  const [campusDirectoryLoading, setCampusDirectoryLoading] = useState(false);
   const [directoryProfiles, setDirectoryProfiles] = useState<UserProfile[]>([]);
+  const [directoryProfilesLoaded, setDirectoryProfilesLoaded] = useState(false);
 
   const [firestoreLoading, setFirestoreLoading] = useState(false);
   const [serverLoading, setServerLoading] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
 
+  const [selectedBioTarget, setSelectedBioTarget] =
+    useState<SelectedBioTarget | null>(null);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+
   // Onboarding fallback state for first-time Google Sign-In
+  const [onboardCategory, setOnboardCategory] = useState<'student' | 'teacher'>(
+    'student',
+  );
   const [onboardName, setOnboardName] = useState('');
-  const [onboardDept, setOnboardDept] = useState<string>(BSPI_DEPARTMENTS[0]);
+  const [onboardDept, setOnboardDept] = useState<BspiDepartmentName>(
+    BSPI_DEPARTMENTS[0],
+  );
   const [onboardShift, setOnboardShift] = useState<ShiftType>('1st Shift');
   const [onboardSemester, setOnboardSemester] =
     useState<SemesterType>('1st Semester');
+  const [onboardRoll, setOnboardRoll] = useState('');
+  const [onboardReg, setOnboardReg] = useState('');
+  const [onboardPhone, setOnboardPhone] = useState('');
+  const [onboardSession, setOnboardSession] = useState('');
+  const [onboardBloodGroup, setOnboardBloodGroup] = useState('');
+  const [onboardIsGuest, setOnboardIsGuest] = useState(false);
+  const [onboardDesignation, setOnboardDesignation] = useState('Instructor');
+  const [onboardTeacherShift, setOnboardTeacherShift] =
+    useState<FacultyShiftType>('1st Shift');
+  const [onboardQualification, setOnboardQualification] = useState('');
+  const [onboardSubjects, setOnboardSubjects] = useState('');
+  const [onboardBio, setOnboardBio] = useState('');
+  const [onboardPhotoUrl, setOnboardPhotoUrl] = useState('');
+  const [onboardUploadingPhoto, setOnboardUploadingPhoto] = useState(false);
   const [onboardSaving, setOnboardSaving] = useState(false);
 
   const onboardingTimerRef = useRef<number | null>(null);
@@ -194,7 +297,10 @@ export default function App() {
         setRoutines([]);
         setNotes([]);
         setLostFound([]);
+        setCampusStudents([]);
+        setCampusFaculty([]);
         setDirectoryProfiles([]);
+        setDirectoryProfilesLoaded(false);
         setDataError(null);
         setBooting(false);
         return;
@@ -241,6 +347,10 @@ export default function App() {
             // Ignore
           }
           const raw = snap.data();
+          const rawDeptStr =
+            typeof raw.department === 'string'
+              ? raw.department
+              : BSPI_DEPARTMENTS[0];
           const loadedProfile: UserProfile = {
             uid: typeof raw.uid === 'string' ? raw.uid : firebaseUser.uid,
             full_name:
@@ -249,9 +359,7 @@ export default function App() {
                 : firebaseUser.displayName || 'BSPI Member',
             role: trustedRole,
             department:
-              typeof raw.department === 'string'
-                ? raw.department
-                : BSPI_DEPARTMENTS[0],
+              parseBspiDepartmentStrict(rawDeptStr).value ?? rawDeptStr,
             shift: normalizeShift(raw.shift),
             semester: normalizeSemester(raw.semester),
             bookmarked_notices: Array.isArray(raw.bookmarked_notices)
@@ -282,10 +390,22 @@ export default function App() {
             );
             if (rawPending) {
               const parsed = JSON.parse(rawPending) as {
+                account_type?: string;
                 full_name?: string;
                 department?: string;
                 shift?: string;
                 semester?: string;
+                roll_number?: string;
+                registration_number?: string;
+                designation?: string;
+                is_guest_teacher?: boolean;
+                phone?: string;
+                qualification?: string;
+                subjects?: string;
+                session?: string;
+                blood_group?: string;
+                bio?: string;
+                photo_url?: string;
                 email?: string;
                 ts?: number;
               };
@@ -297,6 +417,11 @@ export default function App() {
                 parsed.email === (firebaseUser.email || '').toLowerCase();
               if (isFresh && matchesEmail) {
                 hasRecentPendingSignup = true;
+                if (parsed.account_type === 'teacher') {
+                  setOnboardCategory('teacher');
+                } else {
+                  setOnboardCategory('student');
+                }
                 if (parsed.full_name) defaultName = parsed.full_name;
                 if (
                   parsed.department &&
@@ -304,12 +429,31 @@ export default function App() {
                     parsed.department,
                   )
                 ) {
-                  setOnboardDept(parsed.department);
+                  setOnboardDept(parsed.department as BspiDepartmentName);
                 }
                 const nextShift = normalizeShift(parsed.shift);
                 if (nextShift) setOnboardShift(nextShift);
+                const nextFacShift = normalizeFacultyShift(parsed.shift);
+                if (nextFacShift) setOnboardTeacherShift(nextFacShift);
                 const nextSem = normalizeSemester(parsed.semester);
                 if (nextSem) setOnboardSemester(nextSem);
+                if (parsed.roll_number) setOnboardRoll(parsed.roll_number);
+                if (parsed.registration_number) {
+                  setOnboardReg(parsed.registration_number);
+                }
+                if (parsed.designation) setOnboardDesignation(parsed.designation);
+                if (typeof parsed.is_guest_teacher === 'boolean') {
+                  setOnboardIsGuest(parsed.is_guest_teacher);
+                }
+                if (parsed.phone) setOnboardPhone(parsed.phone);
+                if (parsed.qualification) {
+                  setOnboardQualification(parsed.qualification);
+                }
+                if (parsed.subjects) setOnboardSubjects(parsed.subjects);
+                if (parsed.session) setOnboardSession(parsed.session);
+                if (parsed.blood_group) setOnboardBloodGroup(parsed.blood_group);
+                if (parsed.bio) setOnboardBio(parsed.bio);
+                if (parsed.photo_url) setOnboardPhotoUrl(parsed.photo_url);
               }
             }
           } catch {
@@ -433,13 +577,127 @@ export default function App() {
 
     const isTrustedAdmin = trustedRole === 'admin';
 
+    setCampusDirectoryLoading(true);
+    let studentsLoaded = false;
+    let facultyLoaded = false;
+    const markCampusDirectoryReady = () => {
+      if (studentsLoaded && facultyLoaded) {
+        setCampusDirectoryLoading(false);
+      }
+    };
+
+    const unsubCampusStudents = onSnapshot(
+      query(collection(db, 'campus_students'), orderBy('created_at', 'desc')),
+      (snapshot) => {
+        const items: CampusStudentRecord[] = [];
+        for (const d of snapshot.docs) {
+          const data = d.data();
+          const parsedDept = parseBspiDepartmentStrict(data.department);
+          if (!parsedDept.value) continue;
+          items.push({
+            id: d.id,
+            full_name: String(data.full_name ?? ''),
+            roll_number: String(data.roll_number ?? ''),
+            registration_number:
+              typeof data.registration_number === 'string'
+                ? data.registration_number
+                : undefined,
+            department: parsedDept.value,
+            shift: normalizeShift(data.shift) ?? '1st Shift',
+            semester: normalizeSemester(data.semester) ?? '1st Semester',
+            contact_email:
+              typeof data.contact_email === 'string'
+                ? data.contact_email
+                : undefined,
+            phone: typeof data.phone === 'string' ? data.phone : undefined,
+            session: typeof data.session === 'string' ? data.session : undefined,
+            blood_group:
+              typeof data.blood_group === 'string'
+                ? data.blood_group
+                : undefined,
+            bio: typeof data.bio === 'string' ? data.bio : undefined,
+            photo_url:
+              typeof data.photo_url === 'string' ? data.photo_url : undefined,
+            created_by: String(data.created_by ?? ''),
+            created_at: timestampToIso(data.created_at),
+          });
+        }
+        setCampusStudents(items);
+        studentsLoaded = true;
+        markCampusDirectoryReady();
+      },
+      (err) => {
+        studentsLoaded = true;
+        markCampusDirectoryReady();
+        setDataError(
+          safeHandleFirestoreError(err, OperationType.LIST, 'campus_students'),
+        );
+      },
+    );
+
+    const unsubCampusFaculty = onSnapshot(
+      query(collection(db, 'campus_faculty'), orderBy('created_at', 'desc')),
+      (snapshot) => {
+        const items: CampusFacultyRecord[] = [];
+        for (const d of snapshot.docs) {
+          const data = d.data();
+          const parsedDept = parseBspiDepartmentStrict(data.department);
+          if (!parsedDept.value) continue;
+          items.push({
+            id: d.id,
+            full_name: String(data.full_name ?? ''),
+            designation: String(data.designation ?? 'Instructor'),
+            department: parsedDept.value,
+            shift: normalizeFacultyShift(data.shift) ?? '1st Shift',
+            is_guest_teacher: Boolean(data.is_guest_teacher),
+            contact_phone:
+              typeof data.contact_phone === 'string'
+                ? data.contact_phone
+                : undefined,
+            contact_email:
+              typeof data.contact_email === 'string'
+                ? data.contact_email
+                : undefined,
+            qualification:
+              typeof data.qualification === 'string'
+                ? data.qualification
+                : undefined,
+            subjects:
+              typeof data.subjects === 'string' ? data.subjects : undefined,
+            bio: typeof data.bio === 'string' ? data.bio : undefined,
+            photo_url:
+              typeof data.photo_url === 'string' ? data.photo_url : undefined,
+            verification_status:
+              data.verification_status === 'pending' ||
+              data.verification_status === 'verified'
+                ? data.verification_status
+                : undefined,
+            created_by: String(data.created_by ?? ''),
+            created_at: timestampToIso(data.created_at),
+          });
+        }
+        setCampusFaculty(items);
+        facultyLoaded = true;
+        markCampusDirectoryReady();
+      },
+      (err) => {
+        facultyLoaded = true;
+        markCampusDirectoryReady();
+        setDataError(
+          safeHandleFirestoreError(err, OperationType.LIST, 'campus_faculty'),
+        );
+      },
+    );
+
     let unsubProfiles: (() => void) | null = null;
     if (isTrustedAdmin) {
+      setDirectoryProfilesLoaded(false);
       unsubProfiles = onSnapshot(
         collection(db, 'profiles'),
         (snapshot) => {
           const members: UserProfile[] = snapshot.docs.map((d) => {
             const data = d.data();
+            const rawDept = String(data.department ?? BSPI_DEPARTMENTS[0]);
             return {
               uid: String(data.uid ?? d.id),
               full_name: String(data.full_name ?? 'BSPI Member'),
@@ -447,7 +705,7 @@ export default function App() {
                 data.role === 'teacher' || data.role === 'admin'
                   ? data.role
                   : 'student',
-              department: String(data.department ?? BSPI_DEPARTMENTS[0]),
+              department: parseBspiDepartmentStrict(rawDept).value ?? rawDept,
               shift: normalizeShift(data.shift),
               semester: normalizeSemester(data.semester),
               email: String(data.email ?? ''),
@@ -455,8 +713,10 @@ export default function App() {
             };
           });
           setDirectoryProfiles(members);
+          setDirectoryProfilesLoaded(true);
         },
         (err) => {
+          setDirectoryProfilesLoaded(true);
           setDataError(
             safeHandleFirestoreError(err, OperationType.LIST, 'profiles'),
           );
@@ -464,14 +724,179 @@ export default function App() {
       );
     } else {
       setDirectoryProfiles([profile]);
+      setDirectoryProfilesLoaded(true);
     }
 
     return () => {
       unsubNotices();
       unsubRoutines();
+      unsubCampusStudents();
+      unsubCampusFaculty();
       unsubProfiles?.();
     };
-  }, [firebaseUser, profile]);
+  }, [firebaseUser, profile, trustedRole]);
+
+  // Automatically sync signed-up portal student/teacher accounts into PII-free directory collections
+  useEffect(() => {
+    if (!firebaseUser || !profile || campusDirectoryLoading) return;
+
+    if (trustedRole === 'admin') {
+      if (!directoryProfilesLoaded) return;
+
+      const storageKey = `campusos_autosynced_v1_${profile.uid}`;
+      let syncedSet = new Set<string>();
+      try {
+        const raw = window.localStorage.getItem(storageKey);
+        if (raw) {
+          const arr = JSON.parse(raw);
+          if (Array.isArray(arr)) {
+            syncedSet = new Set(arr.filter((x): x is string => typeof x === 'string'));
+          }
+        }
+      } catch {
+        // Ignore storage restrictions
+      }
+
+      const existingStudentIds = new Set(campusStudents.map((s) => s.id));
+      const existingFacultyIds = new Set(campusFaculty.map((f) => f.id));
+
+      const missingStudents = directoryProfiles.filter((m) => {
+        if (m.role !== 'student') return false;
+        if (
+          m.uid === profile.uid ||
+          m.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL
+        ) {
+          return false;
+        }
+        if (
+          existingStudentIds.has(m.uid) ||
+          existingFacultyIds.has(m.uid) ||
+          syncedSet.has(m.uid)
+        ) {
+          return false;
+        }
+        return parseBspiDepartmentStrict(m.department).value !== null;
+      });
+
+      const missingFaculty = directoryProfiles.filter((m) => {
+        if (m.role !== 'teacher') return false;
+        if (existingFacultyIds.has(m.uid) || syncedSet.has(m.uid)) return false;
+        return parseBspiDepartmentStrict(m.department).value !== null;
+      });
+
+      if (missingStudents.length === 0 && missingFaculty.length === 0) return;
+
+      let cancelled = false;
+      void (async () => {
+        try {
+          const batch = writeBatch(db);
+          const newlyHandled: string[] = [];
+
+          for (const member of missingStudents.slice(0, 200)) {
+            const dept = parseBspiDepartmentStrict(member.department).value;
+            if (!dept) continue;
+            batch.set(doc(db, 'campus_students', member.uid), {
+              full_name: member.full_name.trim().slice(0, 120) || 'BSPI শিক্ষার্থী',
+              roll_number: 'নিবন্ধিত',
+              registration_number: '',
+              department: dept,
+              shift: member.shift ?? '1st Shift',
+              semester: member.semester ?? '1st Semester',
+              contact_email: member.email.slice(0, 160),
+              created_by: profile.uid,
+              created_at: serverTimestamp(),
+            });
+            newlyHandled.push(member.uid);
+          }
+
+          for (const member of missingFaculty.slice(0, 200)) {
+            const dept = parseBspiDepartmentStrict(member.department).value;
+            if (!dept) continue;
+            batch.set(doc(db, 'campus_faculty', member.uid), {
+              full_name: member.full_name.trim().slice(0, 120) || 'BSPI শিক্ষক',
+              designation: 'Instructor',
+              department: dept,
+              shift: member.shift ?? '1st Shift',
+              contact_phone: '',
+              contact_email: member.email.slice(0, 160),
+              verification_status: 'verified',
+              created_by: profile.uid,
+              created_at: serverTimestamp(),
+            });
+            newlyHandled.push(member.uid);
+          }
+
+          if (newlyHandled.length > 0 && !cancelled) {
+            await batch.commit();
+            try {
+              const merged = new Set([...syncedSet, ...newlyHandled]);
+              window.localStorage.setItem(
+                storageKey,
+                JSON.stringify(Array.from(merged)),
+              );
+            } catch {
+              // Ignore storage restrictions
+            }
+          }
+        } catch (err) {
+          console.warn('Could not auto-sync portal accounts into campus directory:', err);
+        }
+      })();
+
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (trustedRole === 'student') {
+      const sessionKey = `campusos_self_dir_synced_${profile.uid}`;
+      try {
+        if (window.sessionStorage.getItem(sessionKey)) return;
+      } catch {
+        // Ignore
+      }
+      const parsedDept = parseBspiDepartmentStrict(profile.department).value;
+      if (!parsedDept) return;
+
+      void (async () => {
+        try {
+          const [selfStudentSnap, selfFacultySnap] = await Promise.all([
+            getDoc(doc(db, 'campus_students', profile.uid)),
+            getDoc(doc(db, 'campus_faculty', profile.uid)),
+          ]);
+          if (!selfStudentSnap.exists() && !selfFacultySnap.exists()) {
+            await setDoc(doc(db, 'campus_students', profile.uid), {
+              full_name: profile.full_name.trim().slice(0, 120) || 'BSPI শিক্ষার্থী',
+              roll_number: 'নিবন্ধিত',
+              registration_number: '',
+              department: parsedDept,
+              shift: profile.shift ?? '1st Shift',
+              semester: profile.semester ?? '1st Semester',
+              contact_email: profile.email.slice(0, 160),
+              created_by: profile.uid,
+              created_at: serverTimestamp(),
+            });
+          }
+          try {
+            window.sessionStorage.setItem(sessionKey, '1');
+          } catch {
+            // Ignore
+          }
+        } catch (err) {
+          console.warn('Could not register student entry in campus_students:', err);
+        }
+      })();
+    }
+  }, [
+    firebaseUser,
+    profile,
+    trustedRole,
+    campusDirectoryLoading,
+    directoryProfilesLoaded,
+    directoryProfiles,
+    campusStudents,
+    campusFaculty,
+  ]);
 
   const loadServerWorkspaceData = useCallback(async (token: string) => {
     if (!token) return;
@@ -493,9 +918,33 @@ export default function App() {
     void loadServerWorkspaceData(accessToken);
   }, [accessToken, profile, loadServerWorkspaceData]);
 
+  async function handleOnboardPhotoPick(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setOnboardUploadingPhoto(true);
+    setDataError(null);
+    try {
+      const compressed = await compressProfileImage(file);
+      setOnboardPhotoUrl(compressed);
+    } catch (err) {
+      setDataError(err instanceof Error ? err.message : 'ছবি প্রসেস করা যায়নি।');
+    } finally {
+      setOnboardUploadingPhoto(false);
+      e.target.value = '';
+    }
+  }
+
   async function handleCompleteOnboarding(e: React.FormEvent) {
     e.preventDefault();
     if (!firebaseUser || !onboardName.trim()) return;
+    if (onboardCategory === 'student' && !onboardRoll.trim()) {
+      setDataError('শিক্ষার্থী প্রোফাইলের জন্য বোর্ড রোল নম্বর অবশ্যই দিন।');
+      return;
+    }
+    if (onboardCategory === 'teacher' && !onboardDesignation.trim()) {
+      setDataError('শিক্ষকের পদবি নির্বাচন বা লিখুন।');
+      return;
+    }
 
     setOnboardSaving(true);
     setDataError(null);
@@ -506,31 +955,102 @@ export default function App() {
     const profilePath = `profiles/${firebaseUser.uid}`;
 
     try {
+      const profilePayload: Record<string, unknown> = {
+        uid: firebaseUser.uid,
+        full_name: cleanName,
+        role: 'student',
+        department: onboardDept,
+        bookmarked_notices: [],
+        email: cleanEmail,
+        created_at: serverTimestamp(),
+      };
+      if (onboardCategory === 'student') {
+        profilePayload.shift = onboardShift;
+        profilePayload.semester = onboardSemester;
+      } else if (onboardTeacherShift !== 'Both Shifts') {
+        profilePayload.shift = onboardTeacherShift;
+      }
+
       try {
-        await setDoc(doc(db, 'profiles', firebaseUser.uid), {
-          uid: firebaseUser.uid,
-          full_name: cleanName,
-          role: 'student',
-          department: onboardDept,
-          shift: onboardShift,
-          semester: onboardSemester,
-          bookmarked_notices: [],
-          email: cleanEmail,
-          created_at: serverTimestamp(),
-        });
+        await setDoc(doc(db, 'profiles', firebaseUser.uid), profilePayload);
       } catch (firestoreErr) {
         handleFirestoreError(firestoreErr, OperationType.CREATE, profilePath);
       }
+
+      if (onboardCategory === 'student') {
+        try {
+          await setDoc(doc(db, 'campus_students', firebaseUser.uid), {
+            full_name: cleanName,
+            roll_number: onboardRoll.trim().slice(0, 40),
+            registration_number: onboardReg.trim().slice(0, 40),
+            department: onboardDept,
+            shift: onboardShift,
+            semester: onboardSemester,
+            contact_email: cleanEmail.slice(0, 160),
+            phone: onboardPhone.trim().slice(0, 40),
+            session: onboardSession.trim().slice(0, 30),
+            blood_group: onboardBloodGroup.trim().slice(0, 10),
+            bio: onboardBio.trim().slice(0, 500),
+            photo_url: onboardPhotoUrl,
+            created_by: firebaseUser.uid,
+            created_at: serverTimestamp(),
+          });
+        } catch (firestoreErr) {
+          handleFirestoreError(
+            firestoreErr,
+            OperationType.CREATE,
+            `campus_students/${firebaseUser.uid}`,
+          );
+        }
+      } else {
+        try {
+          await setDoc(doc(db, 'campus_faculty', firebaseUser.uid), {
+            full_name: cleanName,
+            designation: onboardDesignation.trim().slice(0, 80),
+            department: onboardDept,
+            shift: onboardTeacherShift,
+            is_guest_teacher:
+              onboardIsGuest || onboardTeacherShift === 'Both Shifts',
+            contact_phone: onboardPhone.trim().slice(0, 40),
+            contact_email: cleanEmail.slice(0, 160),
+            qualification: onboardQualification.trim().slice(0, 160),
+            subjects: onboardSubjects.trim().slice(0, 240),
+            bio: onboardBio.trim().slice(0, 500),
+            photo_url: onboardPhotoUrl,
+            verification_status: 'pending',
+            created_by: firebaseUser.uid,
+            created_at: serverTimestamp(),
+          });
+        } catch (firestoreErr) {
+          handleFirestoreError(
+            firestoreErr,
+            OperationType.CREATE,
+            `campus_faculty/${firebaseUser.uid}`,
+          );
+        }
+      }
+
+      try {
+        window.sessionStorage.removeItem('campusos_pending_signup');
+      } catch {
+        // Ignore
+      }
+
       setNeedsOnboarding(false);
       showToast({
         type: 'success',
-        title: 'BSPI profile saved',
-        description: `${onboardDept} · ${onboardShift}`,
+        title:
+          onboardCategory === 'student'
+            ? 'শিক্ষার্থী প্রোফাইল ও বায়োডাটা সেভ হয়েছে'
+            : 'শিক্ষক প্রোফাইল ও বায়োডাটা সেভ হয়েছে',
+        description: `${onboardDept} · ${
+          onboardCategory === 'student' ? onboardShift : onboardTeacherShift
+        }`,
       });
     } catch (err) {
       const msg = formatFirebaseError(err);
       setDataError(msg);
-      showToast({ type: 'error', title: 'Profile save failed', description: msg });
+      showToast({ type: 'error', title: 'প্রোফাইল সেভ ব্যর্থ হয়েছে', description: msg });
     } finally {
       setOnboardSaving(false);
     }
@@ -611,6 +1131,20 @@ export default function App() {
     setLostFound(updated);
   }
 
+  const roleNavItems = useMemo(() => getRoleNavItems(trustedRole), [trustedRole]);
+  const mobileBottomTabs = useMemo(
+    () => getMobileBottomTabs(trustedRole),
+    [trustedRole],
+  );
+
+  useEffect(() => {
+    if (activeTab === 'admin-panel' && trustedRole !== 'admin') {
+      setActiveTab('overview');
+    } else if (activeTab === 'teacher-panel' && trustedRole !== 'teacher') {
+      setActiveTab('overview');
+    }
+  }, [activeTab, trustedRole]);
+
   function handleQuickPromptAssistant(prompt: string) {
     setAssistantInitialPrompt(prompt);
     setActiveTab('assistant');
@@ -671,20 +1205,20 @@ export default function App() {
 
   if (needsOnboarding || !profile) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4 sm:p-6">
         <form
           onSubmit={handleCompleteOnboarding}
-          className="w-full max-w-md bg-white/95 backdrop-blur-md border border-slate-200 rounded-xl shadow-xs p-6 space-y-4"
+          className="w-full max-w-xl bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl shadow-xs p-5 sm:p-7 space-y-4"
         >
           <div>
             <p className="text-xs font-medium text-blue-700">
-              {BSPI_INSTITUTE.fullName}
+              {BSPI_INSTITUTE.fullNameBn} · কোড {BSPI_INSTITUTE.instituteCode}
             </p>
-            <h1 className="mt-1 text-xl font-bold text-slate-900">
-              Complete your Campus Profile
+            <h1 className="mt-1 text-xl sm:text-2xl font-bold text-slate-900">
+              আপনার ক্যাম্পাস প্রোফাইল ও বায়োডাটা সম্পূর্ণ করুন
             </h1>
-            <p className="mt-1 text-sm text-slate-600">
-              Select your technology, shift, and semester to personalize your BSPI dashboard.
+            <p className="mt-1 text-xs sm:text-sm text-slate-600">
+              আপনি শিক্ষার্থী নাকি শিক্ষক তা নির্বাচন করে আপনার পূর্ণ তথ্য সংরক্ষণ করুন।
             </p>
           </div>
 
@@ -694,58 +1228,133 @@ export default function App() {
             </div>
           )}
 
-          <div>
-            <label
-              htmlFor="onboard-name"
-              className="block text-xs font-medium text-slate-700 mb-1.5"
+          {/* 2-Option Category Selector */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setOnboardCategory('student');
+                setDataError(null);
+              }}
+              className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                onboardCategory === 'student'
+                  ? 'border-blue-600 bg-blue-50/80'
+                  : 'border-slate-200 bg-white hover:bg-slate-50'
+              }`}
             >
-              Full Name
-            </label>
-            <input
-              id="onboard-name"
-              type="text"
-              required
-              maxLength={120}
-              value={onboardName}
-              onChange={(e) => setOnboardName(e.target.value)}
-              className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs sm:text-sm font-bold text-slate-900">
+                  ১. শিক্ষার্থী
+                </span>
+                <GraduationCap
+                  className={`w-4 h-4 ${
+                    onboardCategory === 'student' ? 'text-blue-700' : 'text-slate-400'
+                  }`}
+                />
+              </div>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                রোল, সেমিস্টার ও শিফট
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setOnboardCategory('teacher');
+                setDataError(null);
+              }}
+              className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                onboardCategory === 'teacher'
+                  ? 'border-blue-600 bg-blue-50/80'
+                  : 'border-slate-200 bg-white hover:bg-slate-50'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs sm:text-sm font-bold text-slate-900">
+                  ২. শিক্ষক / অতিথি
+                </span>
+                <UserCheck
+                  className={`w-4 h-4 ${
+                    onboardCategory === 'teacher' ? 'text-blue-700' : 'text-slate-400'
+                  }`}
+                />
+              </div>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                নিয়মিত ও উভয় শিফটের অতিথি শিক্ষক
+              </p>
+            </button>
+          </div>
+
+          {/* Photo Picker */}
+          <div className="flex items-center gap-3.5 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+            <AvatarBadge
+              name={onboardName || (onboardCategory === 'student' ? 'ST' : 'TR')}
+              photoUrl={onboardPhotoUrl}
+              size="lg"
             />
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-semibold text-slate-800">প্রোফাইল ছবি</p>
+              <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer">
+                  <Camera className="w-3.5 h-3.5 text-blue-700" />
+                  <span>
+                    {onboardUploadingPhoto ? 'প্রসেস হচ্ছে...' : 'ছবি আপলোড করুন'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(e) => void handleOnboardPhotoPick(e)}
+                    className="sr-only"
+                    disabled={onboardUploadingPhoto || onboardSaving}
+                  />
+                </label>
+                {onboardPhotoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setOnboardPhotoUrl('')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 text-xs text-red-700 hover:bg-red-50 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>সরান</span>
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
 
-          <div>
-            <label
-              htmlFor="onboard-shift"
-              className="block text-xs font-medium text-slate-700 mb-1.5"
-            >
-              Shift
-            </label>
-            <select
-              id="onboard-shift"
-              value={onboardShift}
-              onChange={(e) => setOnboardShift(e.target.value as ShiftType)}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
-            >
-              {SHIFTS.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-          </div>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="onboard-name"
+                className="block text-xs font-medium text-slate-700 mb-1"
+              >
+                পুরো নাম *
+              </label>
+              <input
+                id="onboard-name"
+                type="text"
+                required
+                maxLength={120}
+                value={onboardName}
+                onChange={(e) => setOnboardName(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label
                 htmlFor="onboard-dept"
-                className="block text-xs font-medium text-slate-700 mb-1.5"
+                className="block text-xs font-medium text-slate-700 mb-1"
               >
-                Technology
+                টেকনোলজি / ডিপার্টমেন্ট *
               </label>
               <select
                 id="onboard-dept"
                 value={onboardDept}
-                onChange={(e) => setOnboardDept(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
+                onChange={(e) =>
+                  setOnboardDept(e.target.value as BspiDepartmentName)
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
               >
                 {BSPI_DEPARTMENTS.map((d) => (
                   <option key={d} value={d}>
@@ -754,29 +1363,292 @@ export default function App() {
                 ))}
               </select>
             </div>
+          </div>
 
-            <div>
-              <label
-                htmlFor="onboard-semester"
-                className="block text-xs font-medium text-slate-700 mb-1.5"
-              >
-                Semester
-              </label>
-              <select
-                id="onboard-semester"
-                value={onboardSemester}
-                onChange={(e) =>
-                  setOnboardSemester(e.target.value as SemesterType)
-                }
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
-              >
-                {SEMESTERS.map((sem) => (
-                  <option key={sem} value={sem}>
-                    {sem}
-                  </option>
-                ))}
-              </select>
+          {onboardCategory === 'student' ? (
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="onboard-roll"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  বোর্ড রোল নম্বর *
+                </label>
+                <div className="relative">
+                  <IdCard className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="onboard-roll"
+                    type="text"
+                    required
+                    maxLength={40}
+                    value={onboardRoll}
+                    onChange={(e) => setOnboardRoll(e.target.value)}
+                    placeholder="যেমন: 654321"
+                    className="w-full pl-8 pr-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+              </div>
+              <div>
+                <label
+                  htmlFor="onboard-reg"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  রেজিস্ট্রেশন নম্বর
+                </label>
+                <input
+                  id="onboard-reg"
+                  type="text"
+                  maxLength={40}
+                  value={onboardReg}
+                  onChange={(e) => setOnboardReg(e.target.value)}
+                  placeholder="যেমন: 1502234567"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="onboard-shift"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  শিফট *
+                </label>
+                <select
+                  id="onboard-shift"
+                  value={onboardShift}
+                  onChange={(e) => setOnboardShift(e.target.value as ShiftType)}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                >
+                  {SHIFTS.map((s) => (
+                    <option key={s} value={s}>
+                      {s === '1st Shift' ? '১ম শিফট' : '২য় শিফট'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="onboard-semester"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  সেমিস্টার *
+                </label>
+                <select
+                  id="onboard-semester"
+                  value={onboardSemester}
+                  onChange={(e) =>
+                    setOnboardSemester(e.target.value as SemesterType)
+                  }
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                >
+                  {SEMESTERS.map((sem) => (
+                    <option key={sem} value={sem}>
+                      {sem}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="onboard-phone-st"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  মোবাইল নম্বর
+                </label>
+                <input
+                  id="onboard-phone-st"
+                  type="text"
+                  maxLength={40}
+                  value={onboardPhone}
+                  onChange={(e) => setOnboardPhone(e.target.value)}
+                  placeholder="017..."
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label
+                    htmlFor="onboard-session"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    সেশন
+                  </label>
+                  <input
+                    id="onboard-session"
+                    type="text"
+                    maxLength={30}
+                    value={onboardSession}
+                    onChange={(e) => setOnboardSession(e.target.value)}
+                    placeholder="২০২৩-২৪"
+                    className="w-full px-2.5 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="onboard-blood"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    রক্তের গ্রুপ
+                  </label>
+                  <select
+                    id="onboard-blood"
+                    value={onboardBloodGroup}
+                    onChange={(e) => setOnboardBloodGroup(e.target.value)}
+                    className="w-full px-2 py-2 text-sm border border-slate-300 rounded-lg"
+                  >
+                    <option value="">ঐচ্ছিক</option>
+                    {BLOOD_GROUPS.map((bg) => (
+                      <option key={bg} value={bg}>
+                        {bg}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
             </div>
+          ) : (
+            <div className="space-y-3">
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-blue-200/80 bg-blue-50/55 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={onboardIsGuest}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setOnboardIsGuest(checked);
+                    if (checked) {
+                      setOnboardTeacherShift('Both Shifts');
+                      if (onboardDesignation === 'Instructor') {
+                        setOnboardDesignation('Guest Teacher');
+                      }
+                    }
+                  }}
+                  className="mt-0.5 w-4 h-4 rounded border-slate-300 text-blue-700"
+                />
+                <span className="text-xs text-slate-700 leading-relaxed">
+                  <strong className="font-semibold text-slate-900">
+                    অতিথি শিক্ষক (Guest Teacher)
+                  </strong>{' '}
+                  — ১ম ও ২য় উভয় শিফটে ক্লাস নিলে এটি চালু করুন
+                </span>
+              </label>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="onboard-designation"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    পদবি *
+                  </label>
+                  <select
+                    id="onboard-designation"
+                    value={onboardDesignation}
+                    onChange={(e) => setOnboardDesignation(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  >
+                    {TEACHER_DESIGNATIONS.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="onboard-teacher-shift"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    ক্লাস শিফট *
+                  </label>
+                  <select
+                    id="onboard-teacher-shift"
+                    value={onboardTeacherShift}
+                    onChange={(e) =>
+                      setOnboardTeacherShift(e.target.value as FacultyShiftType)
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  >
+                    {FACULTY_SHIFTS.map((s) => (
+                      <option key={s} value={s}>
+                        {s === 'Both Shifts'
+                          ? 'উভয় শিফট (১ম ও ২য় শিফট)'
+                          : s === '1st Shift'
+                            ? '১ম শিফট'
+                            : '২য় শিফট'}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="onboard-phone-tr"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    মোবাইল নম্বর
+                  </label>
+                  <input
+                    id="onboard-phone-tr"
+                    type="text"
+                    maxLength={40}
+                    value={onboardPhone}
+                    onChange={(e) => setOnboardPhone(e.target.value)}
+                    placeholder="01711-XXXXXX"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="onboard-qual"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    শিক্ষাগত যোগ্যতা
+                  </label>
+                  <input
+                    id="onboard-qual"
+                    type="text"
+                    maxLength={160}
+                    value={onboardQualification}
+                    onChange={(e) => setOnboardQualification(e.target.value)}
+                    placeholder="যেমন: B.Sc in CSE"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="onboard-subjects"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    পাঠদানের বিষয়সমূহ
+                  </label>
+                  <input
+                    id="onboard-subjects"
+                    type="text"
+                    maxLength={240}
+                    value={onboardSubjects}
+                    onChange={(e) => setOnboardSubjects(e.target.value)}
+                    placeholder="যেমন: Python, Database Management"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div>
+            <label
+              htmlFor="onboard-bio"
+              className="block text-xs font-medium text-slate-700 mb-1"
+            >
+              সংক্ষিপ্ত পরিচিতি (ঐচ্ছিক)
+            </label>
+            <input
+              id="onboard-bio"
+              type="text"
+              maxLength={500}
+              value={onboardBio}
+              onChange={(e) => setOnboardBio(e.target.value)}
+              placeholder="ঠিকানা বা পরিচিতি..."
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            />
           </div>
 
           <div className="flex items-center justify-between pt-2">
@@ -785,14 +1657,14 @@ export default function App() {
               onClick={() => void handleSignOut()}
               className="text-xs font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
             >
-              Sign out
+              লগ আউট
             </button>
             <button
               type="submit"
-              disabled={onboardSaving}
+              disabled={onboardSaving || onboardUploadingPhoto}
               className="px-4 py-2 rounded-lg bg-blue-700 text-white text-sm font-medium hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
             >
-              {onboardSaving ? 'Saving...' : 'Continue to CampusOS'}
+              {onboardSaving ? 'সংরক্ষণ হচ্ছে...' : 'প্রোফাইল সেভ করে প্রবেশ করুন'}
             </button>
           </div>
         </form>
@@ -800,80 +1672,110 @@ export default function App() {
     );
   }
 
+  const myStudentRecord = campusStudents.find((s) => s.id === profile.uid);
+  const myFacultyRecord = campusFaculty.find((f) => f.id === profile.uid);
+  const currentUserPhoto =
+    myFacultyRecord?.photo_url || myStudentRecord?.photo_url;
+
   const currentNavLabel =
-    NAV_ITEMS.find((item) => item.id === activeTab)?.label ?? 'Overview';
-  const workspaceLoading = firestoreLoading || serverLoading;
+    roleNavItems.find((item) => item.id === activeTab)?.label ?? 'ওভারভিউ';
+  const navGroups = Array.from(new Set(roleNavItems.map((item) => item.group)));
+  const workspaceLoading =
+    firestoreLoading || serverLoading || campusDirectoryLoading;
 
   return (
     <MotionConfig reducedMotion="user">
       <div className="min-h-screen flex">
         {/* Desktop Sidebar */}
         <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 bg-white/90 backdrop-blur-md border-r border-slate-200/80 sticky top-0 h-screen">
-          <div className="px-5 h-16 border-b border-slate-200/80 flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-lg bg-blue-700 text-white flex items-center justify-center font-display font-bold text-sm">
-              C
+          <div className="px-5 h-16 border-b border-slate-200/80 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-7 h-7 rounded-lg bg-blue-700 text-white flex items-center justify-center font-display font-bold text-sm">
+                C
+              </div>
+              <span className="font-display font-bold text-base tracking-tight text-slate-900 whitespace-nowrap">
+                CampusOS
+              </span>
             </div>
-            <span className="font-display font-bold text-base tracking-tight text-slate-900 whitespace-nowrap">
-              CampusOS
+            <span className="text-[11px] font-semibold text-blue-800 whitespace-nowrap">
+              {ROLE_LABEL_BN[trustedRole]}
             </span>
           </div>
 
-          <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`relative w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors duration-150 whitespace-nowrap cursor-pointer active:scale-[0.98] ${
-                    active
-                      ? 'text-blue-800'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70'
-                  }`}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="desktop-nav-active"
-                      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                      className="absolute inset-0 rounded-lg bg-blue-50/95 border border-blue-200/70 shadow-2xs"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <Icon
-                    className={`relative z-10 w-4 h-4 shrink-0 transition-colors duration-150 ${
-                      active ? 'text-blue-700' : 'text-slate-400'
-                    }`}
-                  />
-                  <span className="relative z-10">{item.label}</span>
-                </button>
-              );
-            })}
+          <nav className="flex-1 p-3 space-y-4 overflow-y-auto">
+            {navGroups.map((groupName) => (
+              <div key={groupName} className="space-y-1">
+                <p className="px-3 text-[11px] font-semibold text-slate-400 tracking-wide">
+                  {groupName}
+                </p>
+                {roleNavItems
+                  .filter((item) => item.group === groupName)
+                  .map((item) => {
+                    const Icon = item.icon;
+                    const active = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setActiveTab(item.id)}
+                        className={`relative w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors duration-150 whitespace-nowrap cursor-pointer active:scale-[0.98] ${
+                          active
+                            ? 'text-blue-800'
+                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70'
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="desktop-nav-active"
+                            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                            className="absolute inset-0 rounded-lg bg-blue-50/95 border border-blue-200/70 shadow-2xs"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <Icon
+                          className={`relative z-10 w-4 h-4 shrink-0 transition-colors duration-150 ${
+                            active ? 'text-blue-700' : 'text-slate-400'
+                          }`}
+                        />
+                        <span className="relative z-10">{item.label}</span>
+                      </button>
+                    );
+                  })}
+              </div>
+            ))}
           </nav>
 
           {/* Bottom User Profile & BSPI Campus Marker */}
-          <div className="p-4 border-t border-slate-200/80 space-y-3">
-            <div className="min-w-0">
-              <p className="text-sm font-semibold text-slate-900 truncate">
-                {profile.full_name}
-              </p>
-              <p className="text-xs text-slate-500 truncate">
-                {profile.role.charAt(0).toUpperCase() + profile.role.slice(1)} ·{' '}
-                {profile.department}
-              </p>
-              <p className="text-xs text-slate-400 truncate mt-0.5">
-                {BSPI_INSTITUTE.shortName}
-                {profile.shift ? ` · ${profile.shift}` : ''}
-              </p>
-            </div>
+          <div className="p-4 border-t border-slate-200/80 space-y-2.5">
+            <button
+              type="button"
+              onClick={() => setProfileModalOpen(true)}
+              className="w-full flex items-center gap-2.5 text-left p-1.5 -m-1.5 rounded-xl hover:bg-slate-100/80 transition-colors cursor-pointer"
+            >
+              <AvatarBadge
+                name={profile.full_name}
+                photoUrl={currentUserPhoto}
+                size="md"
+              />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-slate-900 truncate">
+                  {profile.full_name}
+                </p>
+                <p className="text-xs text-slate-500 truncate">
+                  {ROLE_LABEL_BN[trustedRole]} · {profile.department}
+                </p>
+                <p className="text-[11px] font-medium text-blue-700 truncate mt-0.5">
+                  আমার বায়োডাটা ও ছবি
+                </p>
+              </div>
+            </button>
             <button
               type="button"
               onClick={() => void handleSignOut()}
               className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 transition-all duration-150 active:scale-[0.98] cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
-              Sign Out
+              লগ আউট
             </button>
           </div>
         </aside>
@@ -898,76 +1800,97 @@ export default function App() {
                 className="relative w-72 max-w-[82vw] bg-white h-full flex flex-col border-r border-slate-200 z-10 shadow-xl"
               >
                 <div className="px-5 h-14 border-b border-slate-200 flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-7 h-7 rounded-lg bg-blue-700 text-white flex items-center justify-center font-display font-bold text-sm">
-                    C
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-7 h-7 rounded-lg bg-blue-700 text-white flex items-center justify-center font-display font-bold text-sm">
+                      C
+                    </div>
+                    <span className="font-display font-bold text-base text-slate-900">
+                      CampusOS
+                    </span>
                   </div>
-                  <span className="font-display font-bold text-base text-slate-900">
-                    CampusOS
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="p-2 rounded-lg text-slate-500 hover:bg-slate-100"
+                    aria-label="Close navigation menu"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="p-2 rounded-lg text-slate-500 hover:bg-slate-100"
-                  aria-label="Close navigation menu"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
 
-              <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-                {NAV_ITEMS.map((item) => {
-                  const Icon = item.icon;
-                  const active = activeTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => {
-                        setActiveTab(item.id);
-                        setMobileMenuOpen(false);
-                      }}
-                      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
-                        active
-                          ? 'bg-blue-50 text-blue-800'
-                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70'
-                      }`}
-                    >
-                      <Icon
-                        className={`w-4 h-4 shrink-0 ${
-                          active ? 'text-blue-700' : 'text-slate-400'
-                        }`}
-                      />
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
-              </nav>
+                <nav className="flex-1 p-3 space-y-4 overflow-y-auto">
+                  {navGroups.map((groupName) => (
+                    <div key={groupName} className="space-y-1">
+                      <p className="px-3 text-[11px] font-semibold text-slate-400">
+                        {groupName}
+                      </p>
+                      {roleNavItems
+                        .filter((item) => item.group === groupName)
+                        .map((item) => {
+                          const Icon = item.icon;
+                          const active = activeTab === item.id;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                setActiveTab(item.id);
+                                setMobileMenuOpen(false);
+                              }}
+                              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
+                                active
+                                  ? 'bg-blue-50 text-blue-800'
+                                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70'
+                              }`}
+                            >
+                              <Icon
+                                className={`w-4 h-4 shrink-0 ${
+                                  active ? 'text-blue-700' : 'text-slate-400'
+                                }`}
+                              />
+                              <span>{item.label}</span>
+                            </button>
+                          );
+                        })}
+                    </div>
+                  ))}
+                </nav>
 
-              <div className="p-4 border-t border-slate-200 space-y-3">
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-slate-900 truncate">
-                    {profile.full_name}
-                  </p>
-                  <p className="text-xs text-slate-500 truncate">
-                    {profile.role.charAt(0).toUpperCase() + profile.role.slice(1)} ·{' '}
-                    {profile.department}
-                  </p>
-                  <p className="text-xs text-slate-400 truncate mt-0.5">
-                    {BSPI_INSTITUTE.shortName}
-                    {profile.shift ? ` · ${profile.shift}` : ''}
-                  </p>
+                <div className="p-4 border-t border-slate-200 space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setProfileModalOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2.5 text-left p-1.5 -m-1.5 rounded-xl hover:bg-slate-100/80 transition-colors cursor-pointer"
+                  >
+                    <AvatarBadge
+                      name={profile.full_name}
+                      photoUrl={currentUserPhoto}
+                      size="md"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-slate-900 truncate">
+                        {profile.full_name}
+                      </p>
+                      <p className="text-xs text-slate-500 truncate">
+                        {ROLE_LABEL_BN[trustedRole]} · {profile.department}
+                      </p>
+                      <p className="text-[11px] font-medium text-blue-700 truncate mt-0.5">
+                        আমার বায়োডাটা ও ছবি
+                      </p>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSignOut()}
+                    className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 active:scale-[0.98] transition-all duration-150"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    লগ আউট
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleSignOut()}
-                  className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 active:scale-[0.98] transition-all duration-150"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  Sign Out
-                </button>
-              </div>
               </motion.aside>
             </div>
           )}
@@ -995,7 +1918,16 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setProfileModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <UserCircle2 className="w-3.5 h-3.5 text-blue-700" />
+                <span className="hidden sm:inline">আমার প্রোফাইল</span>
+                <span className="sm:hidden">প্রোফাইল</span>
+              </button>
               <button
                 type="button"
                 onClick={() => void handleSyncWorkspace()}
@@ -1005,7 +1937,7 @@ export default function App() {
                 <RefreshCw
                   className={`w-3.5 h-3.5 ${workspaceLoading ? 'animate-spin' : ''}`}
                 />
-                Sync
+                রিফ্রেশ
               </button>
             </div>
           </header>
@@ -1018,6 +1950,21 @@ export default function App() {
                 <span>{dataError}</span>
               </div>
             )}
+
+            {myFacultyRecord?.verification_status === 'pending' &&
+              trustedRole === 'student' && (
+                <div className="mb-6 p-4 rounded-xl border border-blue-200 bg-blue-50/80 text-blue-950 text-xs sm:text-sm flex items-start gap-2.5">
+                  <UserCheck className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold">
+                      আপনার শিক্ষক প্রোফাইল ও বায়োডাটা ডাটাবেসে সংরক্ষিত হয়েছে
+                    </p>
+                    <p className="text-xs text-blue-800 mt-0.5">
+                      ক্যাম্পাস অ্যাডমিন অনুমোদন করলে আপনার জন্য পূর্ণ শিক্ষক প্যানেল (নোটিশ পোস্ট ও ক্লাস রুটিন) সক্রিয় হবে। ততক্ষণ পর্যন্ত ক্যাম্পাস ডিরেক্টরিতে আপনার প্রোফাইল দৃশ্যমান থাকবে।
+                    </p>
+                  </div>
+                </div>
+              )}
 
             <AnimatePresence mode="wait">
               <motion.div
@@ -1035,10 +1982,50 @@ export default function App() {
                     routines={routines}
                     notes={notes}
                     lostFound={lostFound}
+                    campusStudents={campusStudents}
+                    campusFaculty={campusFaculty}
                     directoryProfiles={directoryProfiles}
                     onNavigate={setActiveTab}
                     onQuickPromptAssistant={handleQuickPromptAssistant}
                     onToggleBookmark={handleToggleBookmark}
+                    onOpenProfile={() => setProfileModalOpen(true)}
+                  />
+                )}
+
+                {activeTab === 'campus-directory' && (
+                  <CampusDirectoryPanel
+                    profile={profile}
+                    campusStudents={campusStudents}
+                    campusFaculty={campusFaculty}
+                    loading={campusDirectoryLoading}
+                    onNavigate={setActiveTab}
+                    onSelectBioTarget={setSelectedBioTarget}
+                  />
+                )}
+
+                {activeTab === 'teacher-panel' && trustedRole === 'teacher' && (
+                  <TeacherPanel
+                    profile={profile}
+                    facultyRecord={myFacultyRecord}
+                    notices={notices}
+                    routines={routines}
+                    campusStudents={campusStudents}
+                    onNavigate={setActiveTab}
+                    onSelectBioTarget={setSelectedBioTarget}
+                  />
+                )}
+
+                {activeTab === 'admin-panel' && trustedRole === 'admin' && (
+                  <AdminPanel
+                    profile={profile}
+                    accessToken={accessToken}
+                    notices={notices}
+                    routines={routines}
+                    campusStudents={campusStudents}
+                    campusFaculty={campusFaculty}
+                    directoryProfiles={directoryProfiles}
+                    onNavigate={setActiveTab}
+                    onSelectBioTarget={setSelectedBioTarget}
                   />
                 )}
 
@@ -1110,8 +2097,8 @@ export default function App() {
           aria-label="Mobile quick navigation"
           className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-14 bg-white/95 backdrop-blur-md border-t border-slate-200/80 grid grid-cols-5"
         >
-          {MOBILE_BOTTOM_TABS.map((tabId) => {
-            const item = NAV_ITEMS.find((n) => n.id === tabId)!;
+          {mobileBottomTabs.map((tabId) => {
+            const item = roleNavItems.find((n) => n.id === tabId) ?? roleNavItems[0];
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
@@ -1141,6 +2128,18 @@ export default function App() {
             );
           })}
         </nav>
+
+        <BioDataModal
+          target={selectedBioTarget}
+          onClose={() => setSelectedBioTarget(null)}
+        />
+        <ProfileBioModal
+          open={profileModalOpen}
+          profile={profile}
+          existingStudent={myStudentRecord}
+          existingFaculty={myFacultyRecord}
+          onClose={() => setProfileModalOpen(false)}
+        />
       </div>
     </MotionConfig>
   );

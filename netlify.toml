@@ -8,6 +8,24 @@
   included_files = ["firebase-applet-config.json"]
 
 [[redirects]]
+  from = "/api/ai/chat"
+  to = "/.netlify/functions/ai-chat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/ai/summarize"
+  to = "/.netlify/functions/ai-summarize"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/admin/set-role"
+  to = "/.netlify/functions/admin-set-role"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/*"
   to = "/.netlify/functions/api/:splat"
   status = 200

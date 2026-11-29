@@ -9,17 +9,19 @@ import {
   FileText,
   GraduationCap,
   Library,
-  Megaphone,
   MessageSquare,
   PackageSearch,
   Plus,
   Sparkles,
+  UserCircle2,
   Users,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { BSPI_INSTITUTE, getRoutineLiveStatus } from '../data/bspi';
 import type {
   ActiveTab,
+  CampusFacultyRecord,
+  CampusStudentRecord,
   ClassRoutine,
   LostFoundReport,
   Notice,
@@ -39,10 +41,13 @@ interface OverviewPanelProps {
   routines: ClassRoutine[];
   notes: StudyNoteMeta[];
   lostFound: LostFoundReport[];
+  campusStudents: CampusStudentRecord[];
+  campusFaculty: CampusFacultyRecord[];
   directoryProfiles: UserProfile[];
   onNavigate: (tab: ActiveTab) => void;
   onQuickPromptAssistant: (prompt: string) => void;
   onToggleBookmark: (notice: Notice) => Promise<void>;
+  onOpenProfile?: () => void;
 }
 
 const WEEKDAY_BN: Record<string, string> = {
@@ -77,6 +82,7 @@ const CATEGORY_BN: Record<NoticeCategory, string> = {
 const SHIFT_BN: Record<string, string> = {
   '1st Shift': '১ম শিফট',
   '2nd Shift': '২য় শিফট',
+  'Both Shifts': 'উভয় শিফট (১ম ও ২য়)',
 };
 
 function formatBanglaDate(date: Date): string {
@@ -149,10 +155,13 @@ export function OverviewPanel({
   routines,
   notes,
   lostFound,
+  campusStudents,
+  campusFaculty,
   directoryProfiles,
   onNavigate,
   onQuickPromptAssistant,
   onToggleBookmark,
+  onOpenProfile,
 }: OverviewPanelProps) {
   const { showToast } = useToast();
   const [summaries, setSummaries] = useState<Record<string, NoticeSummary>>({});
@@ -298,29 +307,50 @@ export function OverviewPanel({
     icon: React.ComponentType<{ className?: string }>;
     highlight?: boolean;
   }> = [
+    ...(profile.role === 'admin'
+      ? [
+          {
+            id: 'admin-panel' as ActiveTab,
+            title: 'অ্যাডমিন ও ডাটা ইম্পোর্ট',
+            subtitle: 'ক্যাম্পাস অবজারভেশন, CSV/Excel/JSON ইম্পোর্ট ও রোল কন্ট্রোল',
+            meta: `${campusStudents.length} শিক্ষার্থী · ${campusFaculty.length} শিক্ষক`,
+            icon: Users,
+            highlight: true,
+          },
+        ]
+      : profile.role === 'teacher'
+        ? [
+            {
+              id: 'teacher-panel' as ActiveTab,
+              title: 'শিক্ষক প্যানেল',
+              subtitle: 'আমার ক্লাস শিডিউল, ডিপার্টমেন্টাল নোটিশ ও শিক্ষার্থী তালিকা',
+              meta: `${profile.department}`,
+              icon: GraduationCap,
+              highlight: true,
+            },
+          ]
+        : [
+            {
+              id: 'routines' as ActiveTab,
+              title: 'ক্লাস রুটিন',
+              subtitle: 'আজকের ও পুরো সপ্তাহের ক্লাস ও রুম নম্বর দেখুন',
+              meta: `${todaysClasses.length}টি ক্লাস আজ · ${shiftDisplayBn}`,
+              icon: Calendar,
+            },
+          ]),
     {
-      id: 'routines',
-      title: 'ক্লাস রুটিন',
-      subtitle: 'আজকের ও পুরো সপ্তাহের ক্লাস ও রুম নম্বর দেখুন',
-      meta: `${todaysClasses.length}টি ক্লাস আজ · ${shiftDisplayBn}`,
-      icon: Calendar,
+      id: 'campus-directory',
+      title: 'ক্যাম্পাস ডিরেক্টরি',
+      subtitle: '৬টি টেকনোলজির পরিসংখ্যান, শিক্ষক ও শিক্ষার্থী তালিকা দেখুন',
+      meta: `${campusStudents.length} শিক্ষার্থী · ${campusFaculty.length} শিক্ষক`,
+      icon: Users,
     },
     {
       id: 'directory',
-      title: 'বুকলিস্ট ও সাবজেক্ট',
-      subtitle: 'প্রবিধান ২০২২ বইয়ের তালিকা, বিষয় কোড ও BTEB হাব',
+      title: 'বুকলিস্ট ও BTEB হাব',
+      subtitle: 'প্রবিধান ২০২২ বইয়ের তালিকা, বিষয় কোড ও ডিপার্টমেন্ট তথ্য',
       meta: 'BSPI-এর ৬টি টেকনোলজি',
       icon: Library,
-    },
-    {
-      id: 'notices',
-      title: 'নোটিশ বোর্ড',
-      subtitle: 'জরুরি ঘোষণা, পরীক্ষা, ভর্তি ও উপবৃত্তির আপডেট',
-      meta:
-        urgentCount > 0
-          ? `${urgentCount}টি জরুরি · মোট ${notices.length}টি নোটিশ`
-          : `মোট ${notices.length}টি নোটিশ`,
-      icon: Megaphone,
     },
     {
       id: 'assistant',
@@ -328,7 +358,7 @@ export function OverviewPanel({
       subtitle: 'রুটিন, নোটিশ ও পড়াশোনা নিয়ে বাংলায় তাৎক্ষণিক প্রশ্ন করুন',
       meta: 'বাংলা ও Banglish সাপোর্টেড',
       icon: MessageSquare,
-      highlight: true,
+      highlight: profile.role === 'student',
     },
   ];
 
@@ -341,8 +371,8 @@ export function OverviewPanel({
         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
         className="bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-2xl shadow-xs p-5 sm:p-7"
       >
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div className="space-y-3 min-w-0">
+        <div className="flex flex-col md:flex-row md:items-start justify-between gap-5">
+          <div className="space-y-2.5 min-w-0 flex-1">
             <p className="text-xs font-medium text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="font-semibold text-blue-800">
                 {BSPI_INSTITUTE.fullNameBn}
@@ -354,10 +384,10 @@ export function OverviewPanel({
             </p>
 
             <div>
-              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 text-balance leading-tight">
                 স্বাগতম, {profile.full_name}
               </h1>
-              <p className="mt-1.5 text-sm sm:text-[15px] text-slate-600 leading-relaxed max-w-2xl">
+              <p className="mt-2 text-sm sm:text-[15px] text-slate-600 leading-relaxed max-w-2xl">
                 আপনার{' '}
                 <span className="font-semibold text-slate-800">
                   {profile.department}
@@ -369,46 +399,76 @@ export function OverviewPanel({
             </div>
           </div>
 
-          {/* Right Context Panel: Date, Campus Status & Primary Action */}
-          <div className="flex flex-col sm:flex-row lg:flex-col xl:flex-row items-stretch sm:items-center lg:items-end xl:items-center gap-4 shrink-0">
-            <div className="px-4 py-3 rounded-xl bg-slate-50/90 border border-slate-200/80 text-left sm:min-w-[230px]">
-              <p className="text-xs font-semibold text-slate-900 tabular-nums">
-                {todayNameBn}, {formattedDateBn}
-              </p>
-              <p
-                className={`mt-1 text-xs font-medium ${
-                  campusStatus.isOpenDay ? 'text-emerald-700' : 'text-amber-700'
-                }`}
-              >
-                {campusStatus.label}
-              </p>
-              <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-                {campusStatus.detail}
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {(profile.role === 'teacher' || profile.role === 'admin') && (
-                <button
-                  type="button"
-                  onClick={() => onNavigate('notices')}
-                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs sm:text-sm font-semibold hover:bg-slate-50 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>নতুন নোটিশ</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => onNavigate('assistant')}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-blue-700 text-white text-xs sm:text-sm font-semibold hover:bg-blue-800 hover:shadow-sm transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <MessageSquare className="w-4 h-4" />
-                <span>AI অ্যাসিস্ট্যান্ট</span>
-              </button>
-            </div>
+          {/* Date & Campus Status Box */}
+          <div className="px-4 py-3 rounded-xl bg-slate-50/90 border border-slate-200/80 text-left md:w-64 shrink-0">
+            <p className="text-xs font-semibold text-slate-900 tabular-nums">
+              {todayNameBn}, {formattedDateBn}
+            </p>
+            <p
+              className={`mt-1 text-xs font-medium ${
+                campusStatus.isOpenDay ? 'text-emerald-700' : 'text-amber-700'
+              }`}
+            >
+              {campusStatus.label}
+            </p>
+            <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
+              {campusStatus.detail}
+            </p>
           </div>
+        </div>
+
+        {/* Hero Action Bar */}
+        <div className="mt-5 pt-4 border-t border-slate-200/80 flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => onNavigate('assistant')}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-blue-700 text-white text-xs sm:text-sm font-semibold hover:bg-blue-800 hover:shadow-sm transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <MessageSquare className="w-4 h-4" />
+            <span>AI অ্যাসিস্ট্যান্ট</span>
+          </button>
+
+          {profile.role === 'admin' && (
+            <button
+              type="button"
+              onClick={() => onNavigate('admin-panel')}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs sm:text-sm font-semibold hover:bg-slate-50 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>অ্যাডমিন প্যানেল</span>
+            </button>
+          )}
+
+          {profile.role === 'teacher' && (
+            <button
+              type="button"
+              onClick={() => onNavigate('teacher-panel')}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs sm:text-sm font-semibold hover:bg-slate-50 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>শিক্ষক প্যানেল</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => onNavigate('campus-directory')}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs sm:text-sm font-semibold hover:bg-slate-50 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Users className="w-4 h-4" />
+            <span>ক্যাম্পাস ডিরেক্টরি</span>
+          </button>
+
+          {onOpenProfile && (
+            <button
+              type="button"
+              onClick={onOpenProfile}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-800 text-xs sm:text-sm font-semibold hover:bg-slate-50 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <UserCircle2 className="w-4 h-4 text-blue-700" />
+              <span>আমার বায়োডাটা</span>
+            </button>
+          )}
         </div>
       </motion.section>
 
@@ -443,7 +503,7 @@ export function OverviewPanel({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           {quickActions.map((action) => {
             const Icon = action.icon;
             return (
