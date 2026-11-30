@@ -343,6 +343,11 @@ test('backend /api/admin/set-role blocks students, teachers, self-escalation, an
       return decoded;
     },
     getUser: async (uid) => {
+      if (uid === 'bad-uid-format') {
+        const err = new Error('Invalid UID') as Error & { code?: string };
+        err.code = 'auth/invalid-uid';
+        throw err;
+      }
       const found = users.get(uid);
       if (!found) {
         const err = new Error('User not found') as Error & { code?: string };
@@ -494,6 +499,17 @@ test('backend /api/admin/set-role blocks students, teachers, self-escalation, an
       body: JSON.stringify({ uid: 'student-1', role: 'superadmin' }),
     });
     assert.equal(badRoleRes.status, 400);
+
+    // 7b. Malformed UID rejected with 400 instead of 500 IAM error
+    const badUidRes = await fetch(`${baseUrl}/api/set-role`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer token-boot-admin',
+      },
+      body: JSON.stringify({ uid: 'bad-uid-format', role: 'manager' }),
+    });
+    assert.equal(badUidRes.status, 400);
 
     // 8. Bootstrapped admin can promote teacher -> admin via /api/set-role and preserves existing claims
     const promoteRes = await fetch(`${baseUrl}/api/set-role`, {
@@ -662,5 +678,60 @@ test('backend /api/admin/set-role blocks students, teachers, self-escalation, an
       },
     );
     assert.equal(adminDeleteRes.status, 200);
+
+    // 10. /api/ai/extract-sheet enforces manager/admin RBAC and payload validation
+    const unauthExtractRes = await fetch(`${baseUrl}/api/ai/extract-sheet`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(unauthExtractRes.status, 401);
+
+    const studentExtractRes = await fetch(`${baseUrl}/api/ai/extract-sheet`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer token-student',
+      },
+      body: JSON.stringify({ mimeType: 'image/jpeg', base64Data: 'AAAA' }),
+    });
+    assert.equal(studentExtractRes.status, 403);
+
+    const teacherExtractRes = await fetch(`${baseUrl}/api/ai/extract-sheet`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer token-teacher',
+      },
+      body: JSON.stringify({ mimeType: 'image/jpeg', base64Data: 'AAAA' }),
+    });
+    assert.equal(teacherExtractRes.status, 403);
+
+    // Manager and Admin pass RBAC gate and reach image validation (or 503 if GEMINI_API_KEY is unset in CI)
+    const managerBadImageRes = await fetch(`${baseUrl}/api/ai/extract-sheet`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer token-manager',
+      },
+      body: JSON.stringify({ mimeType: 'text/plain', base64Data: '' }),
+    });
+    assert.ok(
+      managerBadImageRes.status === 400 || managerBadImageRes.status === 503,
+      `Expected 400 or 503 for manager invalid image, got ${managerBadImageRes.status}`,
+    );
+
+    const adminBadImageRes = await fetch(`${baseUrl}/api/ai/extract-sheet`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer token-boot-admin',
+      },
+      body: JSON.stringify({ mimeType: 'text/plain', base64Data: '' }),
+    });
+    assert.ok(
+      adminBadImageRes.status === 400 || adminBadImageRes.status === 503,
+      `Expected 400 or 503 for admin invalid image, got ${adminBadImageRes.status}`,
+    );
   });
 });

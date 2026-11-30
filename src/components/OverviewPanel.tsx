@@ -32,6 +32,7 @@ import type {
   UserProfile,
 } from '../types';
 import { summarizeNoticeWithAI } from '../lib/api';
+import { isSafeNoticeImageSrc } from '../lib/imageUtils';
 import { useToast } from './ToastProvider';
 
 interface OverviewPanelProps {
@@ -695,27 +696,49 @@ export function OverviewPanel({
                             className={`w-3.5 h-3.5 ${isBookmarked ? 'fill-current' : ''}`}
                           />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleQuickSummarize(notice)}
-                          disabled={isSummarizing}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-blue-50 hover:border-blue-200 hover:text-blue-800 text-xs font-medium text-slate-700 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-                        >
-                          <Sparkles className="w-3.5 h-3.5 text-blue-700" />
-                          <span>
-                            {isSummarizing
-                              ? 'তৈরি হচ্ছে...'
-                              : summary
-                                ? 'সারাংশ লুকান'
-                                : 'AI সারাংশ'}
-                          </span>
-                        </button>
+                        {notice.content.trim().length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => void handleQuickSummarize(notice)}
+                            disabled={isSummarizing}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-blue-50 hover:border-blue-200 hover:text-blue-800 text-xs font-medium text-slate-700 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                          >
+                            <Sparkles className="w-3.5 h-3.5 text-blue-700" />
+                            <span>
+                              {isSummarizing
+                                ? 'তৈরি হচ্ছে...'
+                                : summary
+                                  ? 'সারাংশ লুকান'
+                                  : 'AI সারাংশ'}
+                            </span>
+                          </button>
+                        )}
                       </div>
                     </div>
 
-                    <p className="mt-2 text-sm text-slate-600 line-clamp-2 leading-relaxed">
-                      {notice.content}
-                    </p>
+                    {notice.content.trim().length > 0 && (
+                      <p className="mt-2 text-sm text-slate-600 line-clamp-2 leading-relaxed">
+                        {notice.content}
+                      </p>
+                    )}
+
+                    {(() => {
+                      const safeImg = isSafeNoticeImageSrc(notice.image_url);
+                      if (!safeImg) return null;
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => onNavigate('notices')}
+                          className="mt-2.5 block rounded-lg border border-slate-200 bg-slate-50 overflow-hidden hover:border-blue-300 transition-colors cursor-pointer"
+                        >
+                          <img
+                            src={safeImg}
+                            alt={notice.title}
+                            className="max-h-36 w-auto max-w-full object-contain"
+                          />
+                        </button>
+                      );
+                    })()}
 
                     {summary && (
                       <div className="mt-3.5 pt-3.5 border-t border-slate-200/70 text-xs text-slate-700 space-y-2">

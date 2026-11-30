@@ -80,9 +80,15 @@
         },
         "content": {
           "type": "string",
-          "minLength": 1,
+          "minLength": 0,
           "maxLength": 10000,
-          "description": "Full notice body."
+          "description": "Full notice body (optional when an image notice is attached)."
+        },
+        "image_url": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 450000,
+          "description": "Optional compressed notice circular image Data URL."
         },
         "category": {
           "type": "string",

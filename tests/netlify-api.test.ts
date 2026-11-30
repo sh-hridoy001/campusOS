@@ -5,6 +5,7 @@ import path from 'node:path';
 import { handler as apiHandler, normalizeNetlifyApiPath } from '../netlify/functions/api.ts';
 import { handler as aiChatHandler } from '../netlify/functions/ai-chat.ts';
 import { handler as aiSummarizeHandler } from '../netlify/functions/ai-summarize.ts';
+import { handler as aiExtractSheetHandler } from '../netlify/functions/ai-extract-sheet.ts';
 import { handler as adminSetRoleHandler } from '../netlify/functions/admin-set-role.ts';
 import { handler as setRoleHandler } from '../netlify/functions/set-role.ts';
 
@@ -51,10 +52,11 @@ test('Netlify function handler serves /api/health and routes /api/ai/chat withou
   assert.equal(chatRes.statusCode, 401);
 });
 
-test('Dedicated Netlify functions (ai-chat, ai-summarize, admin-set-role, set-role) enforce auth, methods, and CORS', async () => {
+test('Dedicated Netlify functions (ai-chat, ai-summarize, ai-extract-sheet, admin-set-role, set-role) enforce auth, methods, and CORS', async () => {
   for (const fn of [
     aiChatHandler,
     aiSummarizeHandler,
+    aiExtractSheetHandler,
     adminSetRoleHandler,
     setRoleHandler,
   ]) {
@@ -81,6 +83,8 @@ test('Dedicated Netlify functions (ai-chat, ai-summarize, admin-set-role, set-ro
   );
   assert.match(netlifyToml, /from\s*=\s*"\/api\/ai\/chat"/);
   assert.match(netlifyToml, /to\s*=\s*"\/\.netlify\/functions\/ai-chat"/);
+  assert.match(netlifyToml, /from\s*=\s*"\/api\/ai\/extract-sheet"/);
+  assert.match(netlifyToml, /to\s*=\s*"\/\.netlify\/functions\/ai-extract-sheet"/);
   assert.match(netlifyToml, /from\s*=\s*"\/api\/set-role"/);
   assert.match(netlifyToml, /to\s*=\s*"\/\.netlify\/functions\/set-role"/);
   assert.match(netlifyToml, /from\s*=\s*"\/api\/\*"/);

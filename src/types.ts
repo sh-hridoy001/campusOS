@@ -121,6 +121,7 @@ export interface Notice {
   id: string;
   title: string;
   content: string;
+  image_url?: string;
   category: NoticeCategory;
   is_urgent: boolean;
   created_by: string;

@@ -3,10 +3,12 @@ import {
   AlertCircle,
   CalendarDays,
   Clock,
+  Image as ImageIcon,
   Megaphone,
   Plus,
   Search,
   Trash2,
+  Upload,
   Users,
   X,
 } from 'lucide-react';
@@ -25,6 +27,7 @@ import {
 } from '../lib/firebase';
 import { getRoutineLiveStatus } from '../data/bspi';
 import { normalizeBspiDepartmentDisplay } from '../lib/bspiImport';
+import { compressNoticeImage } from '../lib/imageUtils';
 import {
   NOTICE_CATEGORIES,
   SEMESTERS,
@@ -109,6 +112,8 @@ export function TeacherPanel({
   // Departmental notice composer state
   const [noticeTitle, setNoticeTitle] = useState('');
   const [noticeContent, setNoticeContent] = useState('');
+  const [noticeImageUrl, setNoticeImageUrl] = useState('');
+  const [compressingNoticeImage, setCompressingNoticeImage] = useState(false);
   const [noticeCategory, setNoticeCategory] =
     useState<NoticeCategory>('Academic');
   const [noticeUrgent, setNoticeUrgent] = useState(false);
@@ -250,11 +255,43 @@ export function TeacherPanel({
     [notices, profile.uid],
   );
 
+  async function handleTeacherNoticeImage(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCompressingNoticeImage(true);
+    setError(null);
+    try {
+      const compressed = await compressNoticeImage(file);
+      setNoticeImageUrl(compressed);
+      showToast({
+        type: 'info',
+        title: 'নোটিশের ছবি সংযুক্ত হয়েছে',
+        description: file.name,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'ছবিটি প্রসেস করা যায়নি। পরিষ্কার JPG বা PNG ছবি দিন।';
+      setError(msg);
+      showToast({ type: 'error', title: 'ছবি আপলোড ব্যর্থ', description: msg });
+    } finally {
+      setCompressingNoticeImage(false);
+      e.target.value = '';
+    }
+  }
+
   async function handlePublishDepartmentNotice(e: React.FormEvent) {
     e.preventDefault();
     const cleanTitle = noticeTitle.trim().slice(0, 240);
     const cleanContent = noticeContent.trim().slice(0, 10000);
-    if (!cleanTitle || !cleanContent) return;
+    if (!cleanTitle) return;
+    if (!cleanContent && !noticeImageUrl) {
+      const msg = 'বিস্তারিত বিবরণ লিখুন অথবা একটি নোটিশের ছবি সংযুক্ত করুন।';
+      setError(msg);
+      showToast({ type: 'error', title: 'তথ্য অসম্পূর্ণ', description: msg });
+      return;
+    }
 
     setPostingNotice(true);
     setError(null);
@@ -263,6 +300,7 @@ export function TeacherPanel({
         await addDoc(collection(db, 'notices'), {
           title: cleanTitle,
           content: cleanContent,
+          ...(noticeImageUrl ? { image_url: noticeImageUrl } : {}),
           category: noticeCategory,
           is_urgent: noticeUrgent,
           created_by: profile.uid,
@@ -282,6 +320,7 @@ export function TeacherPanel({
       });
       setNoticeTitle('');
       setNoticeContent('');
+      setNoticeImageUrl('');
       setNoticeCategory('Academic');
       setNoticeUrgent(false);
     } catch (err) {
@@ -577,11 +616,13 @@ export function TeacherPanel({
                 htmlFor="teacher-notice-body"
                 className="block text-xs font-medium text-slate-700 mb-1"
               >
-                বিস্তারিত বিবরণ
+                বিস্তারিত বিবরণ{' '}
+                <span className="font-normal text-slate-500">
+                  (লিখে দিতে পারেন অথবা নিচে ছবি যুক্ত করতে পারেন)
+                </span>
               </label>
               <textarea
                 id="teacher-notice-body"
-                required
                 rows={4}
                 maxLength={10000}
                 value={noticeContent}
@@ -590,6 +631,54 @@ export function TeacherPanel({
                 className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
               />
             </div>
+
+            <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50/70 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2">
+                <ImageIcon className="w-4 h-4 text-blue-700 shrink-0" />
+                <span className="text-xs font-medium text-slate-700">
+                  {noticeImageUrl
+                    ? 'নোটিশের ছবি সংযুক্ত রয়েছে'
+                    : 'নোটিশের ছবি শেয়ার করতে চাইলে যুক্ত করুন (ঐচ্ছিক)'}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer">
+                  <Upload className="w-3.5 h-3.5 text-blue-700" />
+                  <span>
+                    {compressingNoticeImage
+                      ? 'প্রসেস হচ্ছে...'
+                      : noticeImageUrl
+                        ? 'ছবি বদলান'
+                        : 'ছবি দিন'}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(e) => void handleTeacherNoticeImage(e)}
+                    disabled={compressingNoticeImage || postingNotice}
+                    className="sr-only"
+                  />
+                </label>
+                {noticeImageUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setNoticeImageUrl('')}
+                    className="p-1.5 rounded-lg border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 cursor-pointer"
+                    aria-label="ছবি সরান"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {noticeImageUrl && (
+              <img
+                src={noticeImageUrl}
+                alt="নোটিশ ছবির প্রিভিউ"
+                className="max-h-48 w-auto rounded-lg border border-slate-200 bg-slate-50 object-contain"
+              />
+            )}
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
@@ -604,7 +693,7 @@ export function TeacherPanel({
 
               <button
                 type="submit"
-                disabled={postingNotice}
+                disabled={postingNotice || compressingNoticeImage}
                 className="px-4 py-2 rounded-lg bg-blue-700 text-white text-xs sm:text-sm font-semibold hover:bg-blue-800 disabled:opacity-50 active:scale-[0.98] transition-all cursor-pointer"
               >
                 {postingNotice ? 'প্রকাশ হচ্ছে...' : 'নোটিশ প্রকাশ করুন'}

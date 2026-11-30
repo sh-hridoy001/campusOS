@@ -6,7 +6,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import crypto from 'crypto';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
@@ -388,7 +388,10 @@ export async function verifyBearerTokenFromHeader(
     const decoded = await verifyToken(token);
     return { ok: true, user: decoded };
   } catch (err) {
-    console.error('Firebase token verification error:', err);
+    console.warn(
+      'Firebase token verification rejected:',
+      err instanceof Error ? err.message : String(err),
+    );
     return {
       ok: false,
       status: 401,
@@ -645,6 +648,481 @@ Source Priority & Honesty Rules:
   }
 }
 
+function normalizeExtractedDepartment(raw: unknown): string {
+  const cleaned = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+  if (!cleaned) return '';
+  if (cleaned === 'civil' || cleaned === 'civil technology' || cleaned === '64') {
+    return '';
+  }
+  if (
+    cleaned.includes('computer') ||
+    cleaned === 'cst' ||
+    cleaned === '85'
+  ) {
+    return 'Computer Science & Technology';
+  }
+  if (cleaned.includes('electrical') || cleaned === 'et' || cleaned === '67') {
+    return 'Electrical Technology';
+  }
+  if (cleaned.includes('mechanical') || cleaned === 'mt' || cleaned === '70') {
+    return 'Mechanical Technology';
+  }
+  if (cleaned.includes('automobile') || cleaned === 'at' || cleaned === '62') {
+    return 'Automobile Technology';
+  }
+  if (cleaned.includes('construction') || cleaned === 'ct' || cleaned === '88') {
+    return 'Construction Technology';
+  }
+  if (
+    cleaned.includes('wood') ||
+    cleaned === 'cwt' ||
+    cleaned === '65'
+  ) {
+    return 'Civil (Wood) Technology';
+  }
+  const exact = BSPI_DEPARTMENTS_LIST.find((d) => d.toLowerCase() === cleaned);
+  return exact ?? String(raw ?? '').trim();
+}
+
+function normalizeExtractedShift(raw: unknown, allowBoth = false): string {
+  const cleaned = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+  if (!cleaned) return '';
+  if (
+    allowBoth &&
+    (cleaned.includes('both') ||
+      cleaned.includes('all') ||
+      cleaned.includes('1st & 2nd') ||
+      cleaned.includes('1st and 2nd'))
+  ) {
+    return 'Both Shifts';
+  }
+  if (
+    cleaned === '1' ||
+    cleaned === '1st' ||
+    cleaned.startsWith('1st') ||
+    cleaned.includes('first') ||
+    cleaned.includes('১ম')
+  ) {
+    return '1st Shift';
+  }
+  if (
+    cleaned === '2' ||
+    cleaned === '2nd' ||
+    cleaned.startsWith('2nd') ||
+    cleaned.includes('second') ||
+    cleaned.includes('২য়')
+  ) {
+    return '2nd Shift';
+  }
+  return String(raw ?? '').trim();
+}
+
+function normalizeExtractedSemester(raw: unknown): string {
+  const cleaned = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\./g, '')
+    .replace(/\s+/g, ' ');
+  if (!cleaned) return '';
+  const map: Record<string, string> = {
+    '1': '1st Semester',
+    '1st': '1st Semester',
+    '1st sem': '1st Semester',
+    '1st semester': '1st Semester',
+    'semester 1': '1st Semester',
+    'sem 1': '1st Semester',
+    '১ম': '1st Semester',
+    '১ম সেমিস্টার': '1st Semester',
+    '2': '2nd Semester',
+    '2nd': '2nd Semester',
+    '2nd sem': '2nd Semester',
+    '2nd semester': '2nd Semester',
+    'semester 2': '2nd Semester',
+    'sem 2': '2nd Semester',
+    '২য়': '2nd Semester',
+    '২য় সেমিস্টার': '2nd Semester',
+    '3': '3rd Semester',
+    '3rd': '3rd Semester',
+    '3rd sem': '3rd Semester',
+    '3rd semester': '3rd Semester',
+    'semester 3': '3rd Semester',
+    'sem 3': '3rd Semester',
+    '৩য়': '3rd Semester',
+    '৩য় সেমিস্টার': '3rd Semester',
+    '4': '4th Semester',
+    '4th': '4th Semester',
+    '4th sem': '4th Semester',
+    '4th semester': '4th Semester',
+    'semester 4': '4th Semester',
+    'sem 4': '4th Semester',
+    '৪র্থ': '4th Semester',
+    '৪র্থ সেমিস্টার': '4th Semester',
+    '5': '5th Semester',
+    '5th': '5th Semester',
+    '5th sem': '5th Semester',
+    '5th semester': '5th Semester',
+    'semester 5': '5th Semester',
+    'sem 5': '5th Semester',
+    '৫ম': '5th Semester',
+    '৫ম সেমিস্টার': '5th Semester',
+    '6': '6th Semester',
+    '6th': '6th Semester',
+    '6th sem': '6th Semester',
+    '6th semester': '6th Semester',
+    'semester 6': '6th Semester',
+    'sem 6': '6th Semester',
+    '৬ষ্ঠ': '6th Semester',
+    '৬ষ্ঠ সেমিস্টার': '6th Semester',
+    '7': '7th Semester',
+    '7th': '7th Semester',
+    '7th sem': '7th Semester',
+    '7th semester': '7th Semester',
+    'semester 7': '7th Semester',
+    'sem 7': '7th Semester',
+    '৭ম': '7th Semester',
+    '৭ম সেমিস্টার': '7th Semester',
+    '8': '8th Semester',
+    '8th': '8th Semester',
+    '8th sem': '8th Semester',
+    '8th semester': '8th Semester',
+    'semester 8': '8th Semester',
+    'sem 8': '8th Semester',
+    '৮ম': '8th Semester',
+    '৮ম সেমিস্টার': '8th Semester',
+  };
+  if (map[cleaned]) return map[cleaned];
+  const digitMatch = cleaned.match(
+    /(?:sem(?:ester)?[\s\-:]*)?([1-8])(?:st|nd|rd|th)?(?:\s*sem(?:ester)?)?/,
+  );
+  if (digitMatch) {
+    return map[digitMatch[1]] ?? String(raw ?? '').trim();
+  }
+  return String(raw ?? '').trim();
+}
+
+function normalizeExtractedSession(raw: unknown): string {
+  return String(raw ?? '')
+    .trim()
+    .replace(/^session\s*[:\-–]?\s*/i, '')
+    .replace(/^সেশন\s*[:\-–]?\s*/, '')
+    .trim()
+    .slice(0, 30);
+}
+
+export async function executeExtractSheet(
+  caller: DecodedIdToken,
+  rawBody: unknown,
+): Promise<HandlerResult> {
+  if (!isModeratorOrAdmin(caller)) {
+    return {
+      status: 403,
+      body: {
+        error: 'Campus Manager or Super Admin privileges are required to scan sheets.',
+      },
+    };
+  }
+
+  const ai = getGeminiClient();
+  if (!ai) {
+    return {
+      status: 503,
+      body: {
+        error: 'GEMINI_API_KEY is not configured. Add it in Settings > Secrets.',
+      },
+    };
+  }
+
+  const { kindHint, mimeType, base64Data } = (rawBody ?? {}) as {
+    kindHint?: unknown;
+    mimeType?: unknown;
+    base64Data?: unknown;
+  };
+
+  const allowedMimes = new Set([
+    'image/jpeg',
+    'image/jpg',
+    'image/png',
+    'image/webp',
+  ]);
+  const cleanMime =
+    typeof mimeType === 'string' && allowedMimes.has(mimeType.trim().toLowerCase())
+      ? mimeType.trim().toLowerCase() === 'image/jpg'
+        ? 'image/jpeg'
+        : mimeType.trim().toLowerCase()
+      : '';
+
+  if (!cleanMime || typeof base64Data !== 'string' || !base64Data.trim()) {
+    return {
+      status: 400,
+      body: {
+        error: 'A valid JPG, PNG, or WebP sheet image is required.',
+      },
+    };
+  }
+
+  const cleanBase64 = base64Data
+    .trim()
+    .replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+
+  const approxBytes = Math.floor((cleanBase64.length * 3) / 4);
+  if (approxBytes === 0 || approxBytes > 10 * 1024 * 1024) {
+    return {
+      status: 400,
+      body: { error: 'Image exceeds the 10 MB size limit.' },
+    };
+  }
+
+  const resolvedHint =
+    kindHint === 'faculty'
+      ? 'faculty'
+      : kindHint === 'students'
+        ? 'students'
+        : 'auto';
+
+  const promptText = `You are a high-precision OCR & tabular data extractor for Bangladesh Sweden Polytechnic Institute (BSPI), Kaptai.
+Target entity hint: ${resolvedHint}.
+
+Carefully scan the ENTIRE image from top to bottom—first every single line/column of the top header banner above the table, then EVERY row in the table without skipping a single row.
+
+Extraction Rules:
+1. Header Metadata (CRITICAL — inspect left, center, AND right of all lines above the table header):
+   - headerDepartment: Must match one of BSPI's 6 technologies ONLY if shown: "Computer Science & Technology", "Electrical Technology", "Mechanical Technology", "Automobile Technology", "Construction Technology", "Civil (Wood) Technology". Never invent standalone "Civil Technology".
+   - headerShift: Look for "1st Shift", "2nd Shift", or "Both Shifts" (e.g., "2nd Shift" -> "2nd Shift").
+   - headerSemester: Look carefully at the center/top lines above the table for semester text like "1st Semester", "2nd Semester", "3rd Semester", "4th Semester", "5th Semester", "6th Semester", "7th Semester", "8th Semester" (even if printed next to Shift and Session). Normalize to "<ordinal> Semester" (e.g., "4th Semester").
+   - headerSession: Look at the top-right/header for "Session: 2023-24" or academic session year and return just the session code (e.g., "2023-24").
+2. Table Rows:
+   - If this is a student roll/registration/attendance sheet, set detectedKind = "students" and populate "students" with EVERY student row in order.
+   - Copy student names in exact spelling (ignore serial numbers SL or trailing remarks/annotations like "3rd Live" unless part of the name).
+   - Read Roll No and Reg No digits character-by-character with 100% accuracy.
+   - Normalize short shift values like "2nd" or "1st" to "2nd Shift" or "1st Shift".
+   - For EVERY student row, inherit department, shift, semester, and session from headerDepartment, headerShift, headerSemester, and headerSession whenever a column omits them.
+   - If this is a teacher/faculty directory sheet, set detectedKind = "faculty" and populate "faculty" with EVERY teacher row (full_name, designation, department, shift, is_guest_teacher, contact_phone, contact_email, qualification, subjects).`;
+
+  const extractWithModel = async (model: string) =>
+    ai.models.generateContent({
+      model,
+      contents: {
+        parts: [
+          {
+            inlineData: {
+              mimeType: cleanMime,
+              data: cleanBase64,
+            },
+          },
+          { text: promptText },
+        ],
+      },
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            detectedKind: { type: Type.STRING },
+            headerDepartment: {
+              type: Type.STRING,
+              description:
+                'Department/Technology name printed in the sheet header above the table, or empty string if absent.',
+            },
+            headerShift: {
+              type: Type.STRING,
+              description:
+                'Shift printed in the sheet header (e.g. "1st Shift", "2nd Shift"), or empty string if absent.',
+            },
+            headerSemester: {
+              type: Type.STRING,
+              description:
+                'Semester printed in the sheet header above the table (e.g. "4th Semester"), or empty string if absent.',
+            },
+            headerSession: {
+              type: Type.STRING,
+              description:
+                'Academic session printed in the sheet header (e.g. "2023-24"), or empty string if absent.',
+            },
+            students: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  full_name: { type: Type.STRING },
+                  roll_number: { type: Type.STRING },
+                  registration_number: { type: Type.STRING },
+                  department: { type: Type.STRING },
+                  shift: { type: Type.STRING },
+                  semester: { type: Type.STRING },
+                  session: { type: Type.STRING },
+                  batch: { type: Type.STRING },
+                  section: { type: Type.STRING },
+                },
+                required: ['full_name', 'roll_number'],
+              },
+            },
+            faculty: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  full_name: { type: Type.STRING },
+                  designation: { type: Type.STRING },
+                  department: { type: Type.STRING },
+                  shift: { type: Type.STRING },
+                  is_guest_teacher: { type: Type.BOOLEAN },
+                  contact_phone: { type: Type.STRING },
+                  contact_email: { type: Type.STRING },
+                  qualification: { type: Type.STRING },
+                  subjects: { type: Type.STRING },
+                },
+                required: ['full_name', 'designation'],
+              },
+            },
+          },
+          required: [
+            'detectedKind',
+            'headerDepartment',
+            'headerShift',
+            'headerSemester',
+            'headerSession',
+            'students',
+            'faculty',
+          ],
+        },
+      },
+    });
+
+  try {
+    let response;
+    try {
+      response = await extractWithModel('gemini-4-hydrogen');
+    } catch (primaryErr) {
+      if (isServiceUnavailableError(primaryErr) || isModelNotFoundError(primaryErr)) {
+        await sleep(800);
+        response = await extractWithModel('gemini-3.1-flash-lite');
+      } else {
+        throw primaryErr;
+      }
+    }
+
+    const rawJson = JSON.parse((response.text ?? '{}').trim()) as {
+      detectedKind?: unknown;
+      headerDepartment?: unknown;
+      headerShift?: unknown;
+      headerSemester?: unknown;
+      headerSession?: unknown;
+      students?: Array<Record<string, unknown>>;
+      faculty?: Array<Record<string, unknown>>;
+    };
+
+    const rawStudents = Array.isArray(rawJson.students)
+      ? rawJson.students.filter((r) => r && typeof r === 'object').slice(0, 500)
+      : [];
+    const rawFaculty = Array.isArray(rawJson.faculty)
+      ? rawJson.faculty.filter((r) => r && typeof r === 'object').slice(0, 500)
+      : [];
+
+    let headerDepartment = normalizeExtractedDepartment(rawJson.headerDepartment);
+    let headerShift = normalizeExtractedShift(rawJson.headerShift, true);
+    let headerSemester = normalizeExtractedSemester(rawJson.headerSemester);
+    let headerSession = normalizeExtractedSession(rawJson.headerSession);
+
+    // Backfill header fields if Gemini put them in rows instead of header properties
+    if (!headerDepartment) {
+      for (const r of [...rawStudents, ...rawFaculty]) {
+        const candidate = normalizeExtractedDepartment(r.department);
+        if (candidate) {
+          headerDepartment = candidate;
+          break;
+        }
+      }
+    }
+    if (!headerShift) {
+      for (const r of rawStudents) {
+        const candidate = normalizeExtractedShift(r.shift, false);
+        if (candidate) {
+          headerShift = candidate;
+          break;
+        }
+      }
+    }
+    if (!headerSemester) {
+      for (const r of rawStudents) {
+        const candidate = normalizeExtractedSemester(r.semester);
+        if (candidate) {
+          headerSemester = candidate;
+          break;
+        }
+      }
+    }
+    if (!headerSession) {
+      for (const r of rawStudents) {
+        const candidate = normalizeExtractedSession(r.session);
+        if (candidate) {
+          headerSession = candidate;
+          break;
+        }
+      }
+    }
+
+    const students = rawStudents.map((r) => ({
+      full_name: String(r.full_name ?? '').trim().slice(0, 120),
+      roll_number: String(r.roll_number ?? '').trim().slice(0, 40),
+      registration_number: String(r.registration_number ?? '').trim().slice(0, 40),
+      department:
+        normalizeExtractedDepartment(r.department) || headerDepartment,
+      shift:
+        normalizeExtractedShift(r.shift, false) ||
+        (headerShift === '1st Shift' || headerShift === '2nd Shift'
+          ? headerShift
+          : ''),
+      semester:
+        normalizeExtractedSemester(r.semester) || headerSemester,
+      session:
+        normalizeExtractedSession(r.session) || headerSession,
+      batch: String(r.batch ?? '').trim().slice(0, 30),
+      section: String(r.section ?? '').trim().slice(0, 20),
+    }));
+
+    const faculty = rawFaculty.map((r) => ({
+      full_name: String(r.full_name ?? '').trim().slice(0, 120),
+      designation: String(r.designation ?? 'Instructor').trim().slice(0, 80),
+      department:
+        normalizeExtractedDepartment(r.department) || headerDepartment,
+      shift: normalizeExtractedShift(r.shift, true) || headerShift,
+      is_guest_teacher: Boolean(r.is_guest_teacher),
+      contact_phone: String(r.contact_phone ?? '').trim().slice(0, 40),
+      contact_email: String(r.contact_email ?? '').trim().slice(0, 160),
+      qualification: String(r.qualification ?? '').trim().slice(0, 160),
+      subjects: String(r.subjects ?? '').trim().slice(0, 240),
+    }));
+
+    const detectedKind =
+      rawJson.detectedKind === 'faculty' ||
+      (students.length === 0 && faculty.length > 0)
+        ? 'faculty'
+        : 'students';
+
+    return {
+      status: 200,
+      body: {
+        detectedKind,
+        headerDepartment,
+        headerShift,
+        headerSemester,
+        headerSession,
+        students,
+        faculty,
+      },
+    };
+  } catch (err) {
+    return buildGeminiErrorResult(err);
+  }
+}
+
 async function defaultSyncProfileRole(
   uid: string,
   role: TrustedRole,
@@ -663,7 +1141,10 @@ async function defaultSyncProfileRole(
     await docRef.update(updatePayload);
     return true;
   } catch (err) {
-    console.warn('Could not sync Firestore profile role display field:', err);
+    console.warn(
+      'Could not sync Firestore profile role display field:',
+      err instanceof Error ? err.message : String(err),
+    );
     return false;
   }
 }
@@ -783,7 +1264,10 @@ async function defaultEnsureUserProfile(
     });
     return true;
   } catch (err) {
-    console.warn('Could not create/sync invited user profile:', err);
+    console.warn(
+      'Could not create/sync invited user profile:',
+      err instanceof Error ? err.message : String(err),
+    );
     return false;
   }
 }
@@ -884,6 +1368,15 @@ export async function executeAdminSetRole(
   } catch (err) {
     const code =
       err && typeof err === 'object' ? (err as { code?: unknown }).code : undefined;
+    const message = err instanceof Error ? err.message : String(err);
+
+    if (code === 'auth/invalid-uid' || code === 'auth/invalid-email') {
+      return {
+        status: 400,
+        body: { error: 'Invalid user UID or email address format.' },
+      };
+    }
+
     if (code === 'auth/user-not-found') {
       const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
       if (!targetUid && targetEmail && emailPattern.test(targetEmail)) {
@@ -908,12 +1401,15 @@ export async function executeAdminSetRole(
             },
           };
         } catch (pendingErr) {
-          console.error('Failed to save pending role invitation:', pendingErr);
+          console.error(
+            'Failed to save pending role invitation:',
+            pendingErr instanceof Error ? pendingErr.message : String(pendingErr),
+          );
           return {
             status: 500,
             body: {
               error:
-                'Failed to save pending role invitation. Verify Firebase Admin SDK IAM permissions.',
+                'Failed to save pending role invitation. Grant roles/datastore.user to the runtime service account in Firebase IAM.',
             },
           };
         }
@@ -923,12 +1419,13 @@ export async function executeAdminSetRole(
         body: { error: 'Target user account was not found.' },
       };
     }
-    console.error('Failed to look up target user for role assignment:', err);
+
+    console.error('Failed to look up target user for role assignment:', code || message);
     return {
       status: 500,
       body: {
         error:
-          'Failed to look up user account. Verify Firebase Admin SDK IAM permissions.',
+          'Failed to look up user account. Grant roles/firebaseauth.admin and roles/datastore.user to the runtime service account in Firebase IAM.',
       },
     };
   }
@@ -957,12 +1454,15 @@ export async function executeAdminSetRole(
     };
     await setCustomUserClaims(targetUser.uid, nextClaims);
   } catch (err) {
-    console.error('Failed to set Firebase custom user claims:', err);
+    console.error(
+      'Failed to set Firebase custom user claims:',
+      err instanceof Error ? err.message : String(err),
+    );
     return {
       status: 500,
       body: {
         error:
-          'Failed to assign trusted role claim. Verify Firebase Admin SDK IAM permissions.',
+          'Failed to assign trusted role claim. Grant roles/firebaseauth.admin to the runtime service account in Firebase IAM.',
       },
     };
   }
@@ -1124,7 +1624,10 @@ export function createExpressApp(deps: ServerDeps = {}) {
       req.authUser = decoded;
       next();
     } catch (err) {
-      console.error('Firebase token verification error:', err);
+      console.warn(
+        'Firebase token verification rejected:',
+        err instanceof Error ? err.message : String(err),
+      );
       res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
     }
   }
@@ -1202,6 +1705,16 @@ export function createExpressApp(deps: ServerDeps = {}) {
     requireFirebaseAuth,
     async (req: AuthenticatedRequest, res: Response) => {
       const result = await executeCampusChat(req.authUser!, req.body);
+      res.status(result.status).json(result.body);
+    },
+  );
+
+  // 2b. AI Sheet Image OCR & Structured Extraction (Manager / Admin)
+  app.post(
+    '/api/ai/extract-sheet',
+    requireFirebaseAuth,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const result = await executeExtractSheet(req.authUser!, req.body);
       res.status(result.status).json(result.body);
     },
   );

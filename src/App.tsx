@@ -83,6 +83,7 @@ import {
   type SelectedBioTarget,
 } from './components/BioDataModal';
 import { ProfileBioModal } from './components/ProfileBioModal';
+import { StudentEditorModal } from './components/StudentEditorModal';
 import { OverviewPanel } from './components/OverviewPanel';
 import { NoticesPanel } from './components/NoticesPanel';
 import { RoutinesPanel } from './components/RoutinesPanel';
@@ -317,6 +318,8 @@ export default function App() {
 
   const [selectedBioTarget, setSelectedBioTarget] =
     useState<SelectedBioTarget | null>(null);
+  const [editingBioStudent, setEditingBioStudent] =
+    useState<CampusStudentRecord | null>(null);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
 
   // Onboarding fallback state for first-time Google Sign-In
@@ -607,6 +610,10 @@ export default function App() {
             id: d.id,
             title: String(data.title ?? ''),
             content: String(data.content ?? ''),
+            image_url:
+              typeof data.image_url === 'string' && data.image_url
+                ? data.image_url
+                : undefined,
             category: normalizeNoticeCategory(data.category),
             is_urgent: Boolean(data.is_urgent),
             created_by: String(data.created_by ?? ''),
@@ -2359,7 +2366,21 @@ export default function App() {
           viewerRole={trustedRole}
           viewerUid={profile.uid}
           onClose={() => setSelectedBioTarget(null)}
+          onEditStudent={
+            trustedRole === 'admin' || trustedRole === 'manager'
+              ? (student) => setEditingBioStudent(student)
+              : undefined
+          }
         />
+        {(trustedRole === 'admin' || trustedRole === 'manager') && (
+          <StudentEditorModal
+            open={editingBioStudent !== null}
+            actorUid={profile.uid}
+            student={editingBioStudent}
+            canDelete
+            onClose={() => setEditingBioStudent(null)}
+          />
+        )}
         <ProfileBioModal
           open={profileModalOpen}
           profile={profile}

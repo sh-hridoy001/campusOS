@@ -131,6 +131,12 @@ service cloud.firestore {
         && (!('bookmarked_notices' in data) || isValidBookmarkList(data.bookmarked_notices));
     }
 
+    function isValidNoticeImage(val) {
+      return val is string
+        && val.size() <= 450000
+        && (val == '' || val.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$'));
+    }
+
     function isValidNotice(data) {
       return data.keys().hasAll([
           'title',
@@ -144,6 +150,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'title',
           'content',
+          'image_url',
           'category',
           'is_urgent',
           'created_by',
@@ -153,7 +160,12 @@ service cloud.firestore {
           'created_at'
         ])
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
-        && data.content is string && data.content.size() >= 1 && data.content.size() <= 10000
+        && (!('image_url' in data) || isValidNoticeImage(data.image_url))
+        && data.content is string && data.content.size() <= 10000
+        && (
+          data.content.size() >= 1
+          || ('image_url' in data && isValidNoticeImage(data.image_url) && data.image_url.size() > 0)
+        )
         && (!('category' in data) || isValidNoticeCategory(data.category))
         && (!('is_urgent' in data) || data.is_urgent is bool)
         && isValidId(data.created_by)
@@ -252,7 +264,7 @@ service cloud.firestore {
         && isValidNotice(incoming())
         && incoming().created_by == existing().created_by
         && incoming().created_at == existing().created_at
-        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'category', 'is_urgent'])
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'image_url', 'category', 'is_urgent'])
         && (isManagerOrAdmin() || (isTeacher() && existing().created_by == request.auth.uid));
 
       allow delete: if isSignedIn()

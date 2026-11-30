@@ -9,6 +9,7 @@ import {
   Layers,
   Lock,
   Mail,
+  Pencil,
   Phone,
   ShieldCheck,
   UserCheck,
@@ -107,6 +108,7 @@ interface BioDataModalProps {
   viewerRole: UserRole;
   viewerUid: string;
   onClose: () => void;
+  onEditStudent?: (student: CampusStudentRecord) => void;
 }
 
 export function BioDataModal({
@@ -114,6 +116,7 @@ export function BioDataModal({
   viewerRole,
   viewerUid,
   onClose,
+  onEditStudent,
 }: BioDataModalProps) {
   const [privateInfo, setPrivateInfo] = useState<StudentPrivateInfo | null>(null);
   const [loadingPrivate, setLoadingPrivate] = useState(false);
@@ -430,7 +433,23 @@ export function BioDataModal({
           )}
         </div>
 
-        <div className="px-6 py-3.5 border-t border-slate-200/80 bg-slate-50 flex justify-end">
+        <div className="px-6 py-3.5 border-t border-slate-200/80 bg-slate-50 flex items-center justify-end gap-2">
+          {isStudent &&
+            s &&
+            onEditStudent &&
+            (viewerRole === 'admin' || viewerRole === 'manager') && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onEditStudent(s);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-blue-200 bg-blue-50 text-blue-800 text-xs font-semibold hover:bg-blue-100 cursor-pointer whitespace-nowrap"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>তথ্য এডিট করুন</span>
+              </button>
+            )}
           <button
             type="button"
             onClick={onClose}

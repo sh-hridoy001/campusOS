@@ -7,11 +7,14 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
   ExternalLink,
+  Image as ImageIcon,
   Plus,
   Search,
   Sparkles,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -38,6 +41,10 @@ import {
   type UserProfile,
 } from '../types';
 import { summarizeNoticeWithAI } from '../lib/api';
+import {
+  compressNoticeImage,
+  isSafeNoticeImageSrc,
+} from '../lib/imageUtils';
 import { NoticesSkeleton } from './Skeletons';
 import { useToast } from './ToastProvider';
 
@@ -68,6 +75,8 @@ export function NoticesPanel({
   const [showComposer, setShowComposer] = useState(false);
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
+  const [noticeImageUrl, setNoticeImageUrl] = useState('');
+  const [compressingImage, setCompressingImage] = useState(false);
   const [category, setCategory] = useState<NoticeCategory>('Academic');
   const [isUrgent, setIsUrgent] = useState(false);
 
@@ -76,6 +85,10 @@ export function NoticesPanel({
   const [bookmarkingId, setBookmarkingId] = useState<string | null>(null);
   const [summarizingId, setSummarizingId] = useState<string | null>(null);
   const [summaries, setSummaries] = useState<Record<string, NoticeSummary>>({});
+  const [lightboxNotice, setLightboxNotice] = useState<{
+    title: string;
+    imageUrl: string;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const canPublish =
@@ -151,7 +164,10 @@ export function NoticesPanel({
 
   async function handleCopyNotice(notice: Notice) {
     try {
-      await navigator.clipboard.writeText(`${notice.title}\n\n${notice.content}`);
+      const textToCopy = notice.content.trim()
+        ? `${notice.title}\n\n${notice.content}`
+        : notice.title;
+      await navigator.clipboard.writeText(textToCopy);
       setCopiedId(notice.id);
       window.setTimeout(() => {
         setCopiedId((curr) => (curr === notice.id ? null : curr));
@@ -205,11 +221,43 @@ export function NoticesPanel({
     }
   }
 
+  async function handleNoticeImageSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setCompressingImage(true);
+    setError(null);
+    try {
+      const compressed = await compressNoticeImage(file);
+      setNoticeImageUrl(compressed);
+      showToast({
+        type: 'info',
+        title: 'নোটিশের ছবি প্রস্তুত',
+        description: file.name,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'ছবিটি প্রসেস করা যায়নি। পরিষ্কার JPG বা PNG ছবি দিন।';
+      setError(msg);
+      showToast({ type: 'error', title: 'ছবি আপলোড ব্যর্থ', description: msg });
+    } finally {
+      setCompressingImage(false);
+      e.target.value = '';
+    }
+  }
+
   async function handleCreateNotice(e: React.FormEvent) {
     e.preventDefault();
     const cleanTitle = title.trim().slice(0, 240);
     const cleanContent = content.trim().slice(0, 10000);
-    if (!cleanTitle || !cleanContent) return;
+    if (!cleanTitle) return;
+    if (!cleanContent && !noticeImageUrl) {
+      const msg = 'নোটিশের বিবরণ লিখুন অথবা একটি নোটিশের ছবি সংযুক্ত করুন।';
+      setError(msg);
+      showToast({ type: 'error', title: 'তথ্য অসম্পূর্ণ', description: msg });
+      return;
+    }
 
     setSubmitting(true);
     setError(null);
@@ -218,6 +266,7 @@ export function NoticesPanel({
         await addDoc(collection(db, 'notices'), {
           title: cleanTitle,
           content: cleanContent,
+          ...(noticeImageUrl ? { image_url: noticeImageUrl } : {}),
           category,
           is_urgent: isUrgent,
           created_by: profile.uid,
@@ -232,11 +281,12 @@ export function NoticesPanel({
 
       showToast({
         type: 'success',
-        title: 'Notice published',
+        title: 'নোটিশ প্রকাশিত হয়েছে',
         description: `${category}${isUrgent ? ' (Urgent)' : ''} · ${cleanTitle}`,
       });
       setTitle('');
       setContent('');
+      setNoticeImageUrl('');
       setCategory('Academic');
       setIsUrgent(false);
       setShowComposer(false);
@@ -532,18 +582,78 @@ export function NoticesPanel({
                 htmlFor="notice-content"
                 className="block text-sm font-medium text-slate-700 mb-1.5"
               >
-                Announcement Details
+                বিস্তারিত বিবরণ{' '}
+                <span className="text-xs font-normal text-slate-500">
+                  (লিখে দিতে পারেন অথবা নিচে শুধু নোটিশের ছবিও শেয়ার করতে পারেন)
+                </span>
               </label>
               <textarea
                 id="notice-content"
-                required
-                rows={5}
+                rows={4}
                 maxLength={10000}
                 value={content}
                 onChange={(e) => setContent(e.target.value)}
-                placeholder="Include exact dates, eligible technologies/semesters, shift timings, and required documents..."
+                placeholder="তারিখ, ডিপার্টমেন্ট, সেমিস্টার, শিফট ও নির্দেশনা লিখুন... (ছবি দিলে এটি ঐচ্ছিক)"
                 className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
               />
+            </div>
+
+            {/* Optional Notice Image Upload */}
+            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <ImageIcon className="w-5 h-5 text-blue-700 shrink-0" />
+                  <div>
+                    <p className="text-xs font-semibold text-slate-900">
+                      নোটিশের ছবি সংযুক্ত করুন (ঐচ্ছিক)
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      প্রিন্টেড সার্কুলার বা জরুরি বিজ্ঞপ্তির পরিষ্কার ছবি (JPG, PNG, WebP) সরাসরি শেয়ার করুন
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <label className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5 text-blue-700" />
+                    <span>
+                      {compressingImage
+                        ? 'প্রসেস হচ্ছে...'
+                        : noticeImageUrl
+                          ? 'ছবি পরিবর্তন করুন'
+                          : 'ছবি নির্বাচন করুন'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={(e) => void handleNoticeImageSelect(e)}
+                      disabled={compressingImage || submitting}
+                      className="sr-only"
+                    />
+                  </label>
+
+                  {noticeImageUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setNoticeImageUrl('')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 text-xs font-medium text-red-700 hover:bg-red-100 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>সরান</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {noticeImageUrl && (
+                <div className="mt-3 pt-3 border-t border-slate-200/80">
+                  <img
+                    src={noticeImageUrl}
+                    alt="সংযুক্ত নোটিশের প্রিভিউ"
+                    className="max-h-56 w-auto rounded-lg border border-slate-200 bg-white object-contain"
+                  />
+                </div>
+              )}
             </div>
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -569,7 +679,7 @@ export function NoticesPanel({
                 </button>
                 <button
                   type="submit"
-                  disabled={submitting}
+                  disabled={submitting || compressingImage}
                   className="px-4 py-2 rounded-lg bg-blue-700 text-white text-sm font-medium hover:bg-blue-800 disabled:opacity-50 active:scale-[0.98] transition-all duration-150 cursor-pointer"
                 >
                   {submitting ? 'Publishing...' : 'Publish Notice'}
@@ -629,6 +739,8 @@ export function NoticesPanel({
             const isSummarizing = summarizingId === notice.id;
             const isBookmarked = bookmarkedIds.has(notice.id);
             const isCopied = copiedId === notice.id;
+            const safeNoticeImage = isSafeNoticeImageSrc(notice.image_url);
+            const hasTextContent = notice.content.trim().length > 0;
             const isLong = notice.content.length > 360;
             const isExpanded = Boolean(expandedIds[notice.id]);
             const canDelete =
@@ -725,19 +837,21 @@ export function NoticesPanel({
                       />
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => void handleSummarize(notice)}
-                      disabled={isSummarizing}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-800 text-xs font-semibold text-slate-700 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-                    >
-                      <Sparkles className="w-3.5 h-3.5 text-blue-700" />
-                      {isSummarizing
-                        ? 'Summarizing...'
-                        : summary
-                          ? 'Hide AI Summary'
-                          : 'Summarize with AI'}
-                    </button>
+                    {hasTextContent && (
+                      <button
+                        type="button"
+                        onClick={() => void handleSummarize(notice)}
+                        disabled={isSummarizing}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-800 text-xs font-semibold text-slate-700 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-blue-700" />
+                        {isSummarizing
+                          ? 'Summarizing...'
+                          : summary
+                            ? 'Hide AI Summary'
+                            : 'Summarize with AI'}
+                      </button>
+                    )}
 
                     {canDelete && (
                       <button
@@ -754,11 +868,13 @@ export function NoticesPanel({
                   </div>
                 </div>
 
-                <div className="mt-3.5 text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">
-                  {isLong && !isExpanded
-                    ? `${notice.content.slice(0, 360)}...`
-                    : notice.content}
-                </div>
+                {hasTextContent && (
+                  <div className="mt-3.5 text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">
+                    {isLong && !isExpanded
+                      ? `${notice.content.slice(0, 360)}...`
+                      : notice.content}
+                  </div>
+                )}
 
                 {isLong && (
                   <button
@@ -773,6 +889,31 @@ export function NoticesPanel({
                   >
                     {isExpanded ? 'Show less' : 'Read full circular'}
                   </button>
+                )}
+
+                {safeNoticeImage && (
+                  <div className="mt-4">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLightboxNotice({
+                          title: notice.title,
+                          imageUrl: safeNoticeImage,
+                        })
+                      }
+                      className="group relative block overflow-hidden rounded-xl border border-slate-200 bg-slate-50 hover:border-blue-300 transition-colors cursor-zoom-in"
+                      title="বড় করে দেখতে ক্লিক করুন"
+                    >
+                      <img
+                        src={safeNoticeImage}
+                        alt={notice.title}
+                        className="max-h-96 w-auto max-w-full object-contain"
+                      />
+                      <span className="mt-1.5 block px-3 pb-2 text-left text-[11px] font-medium text-slate-500 group-hover:text-blue-700">
+                        বড় করে দেখতে ও ডাউনলোড করতে ছবিতে ক্লিক করুন
+                      </span>
+                    </button>
+                  </div>
                 )}
 
                 <AnimatePresence>
@@ -828,6 +969,58 @@ export function NoticesPanel({
           })}
         </div>
       )}
+
+      {/* Notice Image Lightbox */}
+      <AnimatePresence>
+        {lightboxNotice && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setLightboxNotice(null)}
+            className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ scale: 0.96, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.96, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden"
+            >
+              <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
+                <h3 className="text-sm font-bold text-slate-900 truncate">
+                  {lightboxNotice.title}
+                </h3>
+                <div className="flex items-center gap-2 shrink-0">
+                  <a
+                    href={lightboxNotice.imageUrl}
+                    download="bspi-notice.jpg"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>ডাউনলোড</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setLightboxNotice(null)}
+                    className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+                    aria-label="Close image preview"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+              <div className="p-4 overflow-auto bg-slate-100 flex items-center justify-center">
+                <img
+                  src={lightboxNotice.imageUrl}
+                  alt={lightboxNotice.title}
+                  className="max-h-[75vh] w-auto max-w-full object-contain rounded-lg bg-white"
+                />
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

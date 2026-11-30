@@ -18,6 +18,7 @@ export interface ValidatedStudentImportRow {
   department: BspiDepartmentName;
   shift: ShiftType;
   semester: SemesterType;
+  session: string;
   batch: string;
   section: string;
 }
@@ -287,6 +288,7 @@ export function parseSemesterStrict(
   const cleaned = String(raw ?? '')
     .trim()
     .toLowerCase()
+    .replace(/\./g, '')
     .replace(/\s+/g, ' ');
   if (!cleaned) {
     return { value: null, error: 'সেমিস্টার দেওয়া হয়নি (1st–8th Semester)' };
@@ -300,6 +302,16 @@ export function parseSemesterStrict(
   const alias = SEMESTER_ALIASES[cleaned];
   if (alias) {
     return { value: alias };
+  }
+
+  const digitMatch = cleaned.match(
+    /^(?:sem(?:ester)?[\s\-:]*)?([1-8])(?:st|nd|rd|th)?(?:\s*sem(?:ester)?)?$/,
+  );
+  if (digitMatch) {
+    const byDigit = SEMESTER_ALIASES[digitMatch[1]];
+    if (byDigit) {
+      return { value: byDigit };
+    }
   }
 
   return {
@@ -463,6 +475,11 @@ export function validateStudentImportRecords(
     ]);
     const rawShift = pickField(record, ['shift', 'শিফট']);
     const rawSemester = pickField(record, ['semester', 'sem', 'সেমিস্টার']);
+    const session = pickField(record, [
+      'session',
+      'academic_session',
+      'সেশন',
+    ]).slice(0, 30);
     const batch = pickField(record, ['batch', 'batch_no', 'ব্যাচ']).slice(0, 30);
     const section = pickField(record, [
       'section',
@@ -504,6 +521,7 @@ export function validateStudentImportRecords(
         department: deptResult.value,
         shift: shiftResult.value,
         semester: semResult.value,
+        session,
         batch,
         section,
       });
@@ -640,13 +658,23 @@ export function validateFacultyImportRecords(
   };
 }
 
-export async function parseBulkImportFile(
+export interface BulkImportDefaults {
+  department?: string;
+  shift?: string;
+  semester?: string;
+  section?: string;
+  batch?: string;
+  session?: string;
+}
+
+export interface ExtractedRawBulkRows {
+  items: Array<{ rowNumber: number; record: Record<string, unknown> }>;
+  detectedColumns: string[];
+}
+
+export async function extractBulkImportRows(
   file: File,
-  kind: ImportEntityKind,
-): Promise<
-  | { kind: 'students'; result: ParsedImportResult<ValidatedStudentImportRow> }
-  | { kind: 'faculty'; result: ParsedImportResult<ValidatedFacultyImportRow> }
-> {
+): Promise<ExtractedRawBulkRows> {
   const lowerName = file.name.toLowerCase();
   let items: Array<{ rowNumber: number; record: Record<string, unknown> }> = [];
   let detectedColumns: string[] = [];
@@ -704,16 +732,97 @@ export async function parseBulkImportFile(
     throw new Error('একবারে সর্বোচ্চ ১,০০০টি রেকর্ড ইম্পোর্ট করা যাবে।');
   }
 
+  return { items, detectedColumns };
+}
+
+export function validateBulkItemsWithDefaults(
+  items: Array<{ rowNumber: number; record: Record<string, unknown> }>,
+  detectedColumns: string[],
+  kind: ImportEntityKind,
+  defaults?: BulkImportDefaults,
+):
+  | { kind: 'students'; result: ParsedImportResult<ValidatedStudentImportRow> }
+  | { kind: 'faculty'; result: ParsedImportResult<ValidatedFacultyImportRow> } {
+  const mergedItems = defaults
+    ? items.map(({ rowNumber, record }) => {
+        if (kind === 'students') {
+          const existingDept = pickField(record, [
+            'department',
+            'technology',
+            'dept',
+            'ডিপার্টমেন্ট',
+            'টেকনোলজি',
+          ]);
+          const existingShift = pickField(record, ['shift', 'শিফট']);
+          const existingSem = pickField(record, ['semester', 'sem', 'সেমিস্টার']);
+          const existingSection = pickField(record, [
+            'section',
+            'sec',
+            'group',
+            'সেকশন',
+            'শাখা',
+          ]);
+          const existingBatch = pickField(record, ['batch', 'batch_no', 'ব্যাচ']);
+          const existingSession = pickField(record, [
+            'session',
+            'academic_session',
+            'সেশন',
+          ]);
+          return {
+            rowNumber,
+            record: {
+              ...record,
+              department: defaults.department || existingDept,
+              shift: defaults.shift || existingShift,
+              semester: defaults.semester || existingSem,
+              section: defaults.section || existingSection,
+              batch: defaults.batch || existingBatch,
+              session: defaults.session || existingSession,
+            },
+          };
+        }
+
+        const existingDept = pickField(record, [
+          'department',
+          'technology',
+          'dept',
+          'ডিপার্টমেন্ট',
+          'টেকনোলজি',
+        ]);
+        const existingShift = pickField(record, ['shift', 'শিফট']);
+        return {
+          rowNumber,
+          record: {
+            ...record,
+            department: defaults.department || existingDept,
+            shift: defaults.shift || existingShift,
+          },
+        };
+      })
+    : items;
+
   if (kind === 'students') {
     return {
       kind: 'students',
-      result: validateStudentImportRecords(items, detectedColumns),
+      result: validateStudentImportRecords(mergedItems, detectedColumns),
     };
   }
   return {
     kind: 'faculty',
-    result: validateFacultyImportRecords(items, detectedColumns),
+    result: validateFacultyImportRecords(mergedItems, detectedColumns),
   };
+}
+
+export async function parseBulkImportFile(
+  file: File,
+  kind: ImportEntityKind,
+  defaults?: BulkImportDefaults,
+): Promise<
+  | { kind: 'students'; result: ParsedImportResult<ValidatedStudentImportRow> }
+  | { kind: 'faculty'; result: ParsedImportResult<ValidatedFacultyImportRow> }
+> {
+  const { items, detectedColumns } = await extractBulkImportRows(file);
+  return validateBulkItemsWithDefaults(items, detectedColumns, kind, defaults);
 }
 
 export function buildSampleCsv(kind: ImportEntityKind): string {

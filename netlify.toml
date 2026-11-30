@@ -20,6 +20,12 @@
   force = true
 
 [[redirects]]
+  from = "/api/ai/extract-sheet"
+  to = "/.netlify/functions/ai-extract-sheet"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/set-role"
   to = "/.netlify/functions/set-role"
   status = 200

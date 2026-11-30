@@ -209,3 +209,27 @@ export async function claimPendingRole(
     body: JSON.stringify({}),
   });
 }
+
+export interface ExtractedSheetResponse {
+  detectedKind: 'students' | 'faculty';
+  headerDepartment: string;
+  headerShift: string;
+  headerSemester: string;
+  headerSession: string;
+  students: Array<Record<string, unknown>>;
+  faculty: Array<Record<string, unknown>>;
+}
+
+export async function extractSheetFromImage(
+  token: string,
+  payload: {
+    kindHint: 'students' | 'faculty' | 'auto';
+    mimeType: string;
+    base64Data: string;
+  },
+): Promise<ExtractedSheetResponse> {
+  return apiRequest<ExtractedSheetResponse>('/api/ai/extract-sheet', token, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
