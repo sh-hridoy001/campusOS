@@ -45,27 +45,17 @@ import {
   type SemesterType,
   type ShiftType,
 } from '../types';
+import {
+  LanguageToggle,
+  localizeDepartment,
+  localizeSemester,
+  localizeShift,
+  useLanguage,
+} from '../lib/i18n';
 import { AvatarBadge } from './BioDataModal';
 import { useToast } from './ToastProvider';
 
 type SignupAccountCategory = 'student' | 'teacher';
-
-const SEMESTER_BN: Record<SemesterType, string> = {
-  '1st Semester': '১ম সেমিস্টার',
-  '2nd Semester': '২য় সেমিস্টার',
-  '3rd Semester': '৩য় সেমিস্টার',
-  '4th Semester': '৪র্থ সেমিস্টার',
-  '5th Semester': '৫ম সেমিস্টার',
-  '6th Semester': '৬ষ্ঠ সেমিস্টার',
-  '7th Semester': '৭ম সেমিস্টার',
-  '8th Semester': '৮ম সেমিস্টার',
-};
-
-const SHIFT_BN: Record<string, string> = {
-  '1st Shift': '১ম শিফট',
-  '2nd Shift': '২য় শিফট',
-  'Both Shifts': 'উভয় শিফট (১ম ও ২য় শিফট)',
-};
 
 interface AuthScreenProps {
   onProfileCreated?: () => void;
@@ -73,6 +63,7 @@ interface AuthScreenProps {
 
 export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
   const { showToast } = useToast();
+  const { lang, t } = useLanguage();
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [accountCategory, setAccountCategory] =
     useState<SignupAccountCategory>('student');
@@ -152,7 +143,11 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
       const compressed = await compressProfileImage(file);
       setPhotoUrl(compressed);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'ছবি প্রসেস করা যায়নি।');
+      setError(
+        err instanceof Error
+          ? err.message
+          : t('ছবি প্রসেস করা যায়নি।', 'Failed to process image.'),
+      );
     } finally {
       setUploadingPhoto(false);
       e.target.value = '';
@@ -167,15 +162,21 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
       await signInWithPopup(auth, googleProvider);
       showToast({
         type: 'success',
-        title: 'Google দিয়ে সাইন ইন সফল হয়েছে',
-        description: 'আপনার BSPI কাপ্তাই পোর্টাল লোড হচ্ছে।',
+        title: t(
+          'Google দিয়ে সাইন ইন সফল হয়েছে',
+          'Signed in with Google',
+        ),
+        description: t(
+          'আপনার BSPI কাপ্তাই পোর্টাল লোড হচ্ছে।',
+          'Loading your BSPI Kaptai portal.',
+        ),
       });
     } catch (err) {
       const msg = formatFirebaseError(err);
       setError(msg);
       showToast({
         type: 'error',
-        title: 'Google সাইন ইন ব্যর্থ হয়েছে',
+        title: t('Google সাইন ইন ব্যর্থ হয়েছে', 'Google sign-in failed'),
         description: msg,
       });
     } finally {
@@ -189,25 +190,50 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
     setGoogleLoading(false);
 
     if (!email.trim() || !password) {
-      setError('অনুগ্রহ করে ইমেইল এবং পাসওয়ার্ড দিন।');
+      setError(
+        t(
+          'অনুগ্রহ করে ইমেইল এবং পাসওয়ার্ড দিন।',
+          'Please enter both email and password.',
+        ),
+      );
       return;
     }
 
     if (mode === 'signup') {
       if (!fullName.trim()) {
-        setError('অনুগ্রহ করে আপনার পুরো নাম লিখুন।');
+        setError(
+          t(
+            'অনুগ্রহ করে আপনার পুরো নাম লিখুন।',
+            'Please enter your full name.',
+          ),
+        );
         return;
       }
       if (password.length < 6) {
-        setError('পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।');
+        setError(
+          t(
+            'পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।',
+            'Password must be at least 6 characters.',
+          ),
+        );
         return;
       }
       if (accountCategory === 'student' && !rollNumber.trim()) {
-        setError('শিক্ষার্থী প্রোফাইলের জন্য বোর্ড রোল নম্বর অবশ্যই দিতে হবে।');
+        setError(
+          t(
+            'শিক্ষার্থী প্রোফাইলের জন্য বোর্ড রোল নম্বর অবশ্যই দিতে হবে।',
+            'Board roll number is required for a student profile.',
+          ),
+        );
         return;
       }
       if (accountCategory === 'teacher' && !designation.trim()) {
-        setError('শিক্ষকের পদবি নির্বাচন বা উল্লেখ করুন।');
+        setError(
+          t(
+            'শিক্ষকের পদবি নির্বাচন বা উল্লেখ করুন।',
+            'Please select or enter a teacher designation.',
+          ),
+        );
         return;
       }
     }
@@ -218,8 +244,11 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
         await signInWithEmailAndPassword(auth, email.trim(), password);
         showToast({
           type: 'success',
-          title: 'CampusOS-এ স্বাগতম',
-          description: 'BSPI কাপ্তাই পোর্টালে সাইন ইন সম্পন্ন হয়েছে।',
+          title: t('CampusOS-এ স্বাগতম', 'Welcome to CampusOS'),
+          description: t(
+            'BSPI কাপ্তাই পোর্টালে সাইন ইন সম্পন্ন হয়েছে।',
+            'Signed in to the BSPI Kaptai portal.',
+          ),
         });
       } else {
         const cleanName = fullName.trim().slice(0, 120);
@@ -327,12 +356,21 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
           type: 'success',
           title:
             accountCategory === 'student'
-              ? 'শিক্ষার্থী অ্যাকাউন্ট ও বায়োডাটা তৈরি হয়েছে'
-              : 'শিক্ষক প্রোফাইল সংরক্ষিত হয়েছে',
+              ? t(
+                  'শিক্ষার্থী অ্যাকাউন্ট ও বায়োডাটা তৈরি হয়েছে',
+                  'Student account & bio-data created',
+                )
+              : t(
+                  'শিক্ষক প্রোফাইল সংরক্ষিত হয়েছে',
+                  'Faculty profile saved',
+                ),
           description:
             accountCategory === 'student'
-              ? `${department} · ${SHIFT_BN[studentShift] ?? studentShift}`
-              : 'আপনার শিক্ষক বায়োডাটা ডাটাবেসে সংরক্ষিত হয়েছে।',
+              ? `${localizeDepartment(department, lang)} · ${localizeShift(studentShift, lang)}`
+              : t(
+                  'আপনার শিক্ষক বায়োডাটা ডাটাবেসে সংরক্ষিত হয়েছে।',
+                  'Your faculty bio-data has been saved to the database.',
+                ),
         });
         onProfileCreated?.();
       }
@@ -341,7 +379,10 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
       setError(msg);
       showToast({
         type: 'error',
-        title: mode === 'login' ? 'সাইন ইন ব্যর্থ হয়েছে' : 'নিবন্ধন ব্যর্থ হয়েছে',
+        title:
+          mode === 'login'
+            ? t('সাইন ইন ব্যর্থ হয়েছে', 'Sign in failed')
+            : t('নিবন্ধন ব্যর্থ হয়েছে', 'Registration failed'),
         description: msg,
       });
     } finally {
@@ -359,7 +400,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
             className="pointer-events-none absolute -top-28 -left-28 w-96 h-96 rounded-full bg-blue-600/[0.06] blur-3xl animate-mesh-drift"
           />
 
-          <div className="relative z-10 flex items-center justify-between gap-4">
+          <div className="relative z-10 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-blue-700 text-white flex items-center justify-center font-display font-bold text-sm shadow-xs">
                 C
@@ -368,15 +409,18 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                 CampusOS
               </span>
             </div>
-            <a
-              href={BSPI_INSTITUTE.websiteUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-xs text-slate-600 hover:text-blue-700 font-medium whitespace-nowrap transition-colors"
-            >
-              <span>BSPI Kaptai</span>
-              <ExternalLink className="w-3 h-3" />
-            </a>
+            <div className="flex items-center gap-2.5">
+              <LanguageToggle compact />
+              <a
+                href={BSPI_INSTITUTE.websiteUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-xs text-slate-600 hover:text-blue-700 font-medium whitespace-nowrap transition-colors"
+              >
+                <span>BSPI Kaptai</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
           </div>
 
           <motion.div
@@ -387,7 +431,9 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
           >
             <div className="mb-5">
               <p className="text-xs font-medium text-blue-700 mb-1">
-                {BSPI_INSTITUTE.fullNameBn} · কোড {BSPI_INSTITUTE.instituteCode}
+                {lang === 'en'
+                  ? `${BSPI_INSTITUTE.fullName} · Code ${BSPI_INSTITUTE.instituteCode}`
+                  : `${BSPI_INSTITUTE.fullNameBn} · কোড ${BSPI_INSTITUTE.instituteCode}`}
               </p>
               <AnimatePresence mode="wait">
                 <motion.div
@@ -399,17 +445,35 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                 >
                   <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 text-balance">
                     {mode === 'login'
-                      ? 'ক্যাম্পাস পোর্টালে সাইন ইন করুন'
+                      ? t(
+                          'ক্যাম্পাস পোর্টালে সাইন ইন করুন',
+                          'Sign in to Campus Portal',
+                        )
                       : accountCategory === 'student'
-                        ? 'শিক্ষার্থী অ্যাকাউন্ট ও প্রোফাইল তৈরি'
-                        : 'শিক্ষক / অতিথি শিক্ষক নিবন্ধন'}
+                        ? t(
+                            'শিক্ষার্থী অ্যাকাউন্ট ও প্রোফাইল তৈরি',
+                            'Create Student Account & Profile',
+                          )
+                        : t(
+                            'শিক্ষক / অতিথি শিক্ষক নিবন্ধন',
+                            'Faculty / Guest Teacher Registration',
+                          )}
                   </h1>
                   <p className="mt-1.5 text-xs sm:text-sm text-slate-600 leading-relaxed">
                     {mode === 'login'
-                      ? 'আপনি শিক্ষার্থী না শিক্ষক তা নির্বাচন করে আপনার ডিপার্টমেন্ট, শিফট ও প্রোফাইলে প্রবেশ করুন।'
+                      ? t(
+                          'আপনি শিক্ষার্থী না শিক্ষক তা নির্বাচন করে আপনার ডিপার্টমেন্ট, শিফট ও প্রোফাইলে প্রবেশ করুন।',
+                          'Choose student or teacher to access your department, shift, routines, and academic profile.',
+                        )
                       : accountCategory === 'student'
-                        ? 'বোর্ড রোল, টেকনোলজি, শিফট, সেমিস্টার ও ছবি দিয়ে পূর্ণ শিক্ষার্থী বায়োডাটা তৈরি করুন।'
-                        : 'নিয়মিত বা অতিথি শিক্ষকের পদবি, টেকনোলজি, শিফট (একক বা উভয় শিফট) ও ছবি যুক্ত করুন।'}
+                        ? t(
+                            'বোর্ড রোল, টেকনোলজি, শিফট, সেমিস্টার ও ছবি দিয়ে পূর্ণ শিক্ষার্থী বায়োডাটা তৈরি করুন।',
+                            'Set up your complete student bio-data with board roll, technology, shift, semester, and photo.',
+                          )
+                        : t(
+                            'নিয়মিত বা অতিথি শিক্ষকের পদবি, টেকনোলজি, শিফট (একক বা উভয় শিফট) ও ছবি যুক্ত করুন।',
+                            'Add your designation, technology, shift (single or both shifts), qualification, and profile photo.',
+                          )}
                   </p>
                 </motion.div>
               </AnimatePresence>
@@ -418,7 +482,10 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
             {/* 1. Student vs 2. Teacher Selector right at the start of login/signup */}
             <div className="mb-4">
               <p className="text-xs font-semibold text-slate-700 mb-2">
-                প্রথমে আপনার পরিচয় নির্বাচন করুন:
+                {t(
+                  'প্রথমে আপনার পরিচয় নির্বাচন করুন:',
+                  'First select your role:',
+                )}
               </p>
               <div className="grid grid-cols-2 gap-2.5">
                 <button
@@ -435,7 +502,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs sm:text-sm font-bold text-slate-900">
-                      ১. শিক্ষার্থী
+                      {t('১. শিক্ষার্থী', '1. Student')}
                     </span>
                     <GraduationCap
                       className={`w-4 h-4 shrink-0 ${
@@ -446,7 +513,10 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                     />
                   </div>
                   <p className="mt-1 text-[11px] text-slate-500">
-                    রোল, সেমিস্টার ও শিফট ভিত্তিক প্রোফাইল
+                    {t(
+                      'রোল, সেমিস্টার ও শিফট ভিত্তিক প্রোফাইল',
+                      'Roll, semester & shift profile',
+                    )}
                   </p>
                 </button>
 
@@ -464,7 +534,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs sm:text-sm font-bold text-slate-900">
-                      ২. শিক্ষক / অতিথি
+                      {t('২. শিক্ষক / অতিথি', '2. Faculty / Guest')}
                     </span>
                     <UserCheck
                       className={`w-4 h-4 shrink-0 ${
@@ -475,7 +545,10 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                     />
                   </div>
                   <p className="mt-1 text-[11px] text-slate-500">
-                    নিয়মিত ও উভয় শিফটের অতিথি শিক্ষক
+                    {t(
+                      'নিয়মিত ও উভয় শিফটের অতিথি শিক্ষক',
+                      'Regular & both-shift guest faculty',
+                    )}
                   </p>
                 </button>
               </div>
@@ -503,7 +576,9 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                     aria-hidden="true"
                   />
                 )}
-                <span className="relative z-10">সাইন ইন</span>
+                <span className="relative z-10">
+                  {t('সাইন ইন', 'Sign In')}
+                </span>
               </button>
               <button
                 type="button"
@@ -525,7 +600,9 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                     aria-hidden="true"
                   />
                 )}
-                <span className="relative z-10">নতুন অ্যাকাউন্ট</span>
+                <span className="relative z-10">
+                  {t('নতুন অ্যাকাউন্ট', 'Create Account')}
+                </span>
               </button>
             </div>
 
@@ -556,27 +633,32 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
               </svg>
               <span>
                 {googleLoading
-                  ? 'Google-এর সাথে যুক্ত হচ্ছে...'
-                  : 'Google দিয়ে চালিয়ে যান'}
+                  ? t('Google-এর সাথে যুক্ত হচ্ছে...', 'Connecting with Google...')
+                  : t('Google দিয়ে চালিয়ে যান', 'Continue with Google')}
               </span>
             </button>
 
             {googleLoading && (
               <div className="mt-2 flex items-center justify-between text-xs text-slate-500">
-                <span>Google পপ-আপ উইন্ডোতে সাইন ইন সম্পন্ন করুন।</span>
+                <span>
+                  {t(
+                    'Google পপ-আপ উইন্ডোতে সাইন ইন সম্পন্ন করুন।',
+                    'Complete sign-in in the Google pop-up window.',
+                  )}
+                </span>
                 <button
                   type="button"
                   onClick={() => setGoogleLoading(false)}
                   className="font-semibold text-blue-700 hover:text-blue-800 cursor-pointer"
                 >
-                  বাতিল
+                  {t('বাতিল', 'Cancel')}
                 </button>
               </div>
             )}
 
             <div className="my-4 flex items-center gap-3 text-xs text-slate-400">
               <div className="flex-1 h-px bg-slate-200" />
-              <span>অথবা ইমেইল দিয়ে</span>
+              <span>{t('অথবা ইমেইল দিয়ে', 'or with email')}</span>
               <div className="flex-1 h-px bg-slate-200" />
             </div>
 
@@ -592,13 +674,18 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                     />
                     <div className="flex-1 min-w-0">
                       <p className="text-xs font-semibold text-slate-800">
-                        প্রোফাইল ছবি (বায়োডাটার জন্য)
+                        {t(
+                          'প্রোফাইল ছবি (বায়োডাটার জন্য)',
+                          'Profile Photo (for Bio-Data)',
+                        )}
                       </p>
                       <div className="mt-1.5 flex flex-wrap items-center gap-2">
                         <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer">
                           <Camera className="w-3.5 h-3.5 text-blue-700" />
                           <span>
-                            {uploadingPhoto ? 'প্রসেস হচ্ছে...' : 'ছবি আপলোড করুন'}
+                            {uploadingPhoto
+                              ? t('প্রসেস হচ্ছে...', 'Processing...')
+                              : t('ছবি আপলোড করুন', 'Upload Photo')}
                           </span>
                           <input
                             type="file"
@@ -615,7 +702,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 text-xs text-red-700 hover:bg-red-50 cursor-pointer"
                           >
                             <Trash2 className="w-3 h-3" />
-                            <span>সরান</span>
+                            <span>{t('সরান', 'Remove')}</span>
                           </button>
                         )}
                       </div>
@@ -628,8 +715,8 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                       className="block text-xs font-medium text-slate-700 mb-1"
                     >
                       {accountCategory === 'student'
-                        ? 'শিক্ষার্থীর পুরো নাম *'
-                        : 'শিক্ষকের পুরো নাম *'}
+                        ? t('শিক্ষার্থীর পুরো নাম *', 'Student Full Name *')
+                        : t('শিক্ষকের পুরো নাম *', 'Teacher Full Name *')}
                     </label>
                     <div className="relative">
                       <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -642,8 +729,11 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                         onChange={(e) => setFullName(e.target.value)}
                         placeholder={
                           accountCategory === 'student'
-                            ? 'যেমন: তানভীর আহমেদ'
-                            : 'যেমন: ইঞ্জি. মো. কামরুল হাসান'
+                            ? t('যেমন: তানভীর আহমেদ', 'e.g. Tanvir Ahmed')
+                            : t(
+                                'যেমন: ইঞ্জি. মো. কামরুল হাসান',
+                                'e.g. Engr. Md. Kamrul Hasan',
+                              )
                         }
                         className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                       />
@@ -658,7 +748,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                     htmlFor="auth-email"
                     className="block text-xs font-medium text-slate-700 mb-1"
                   >
-                    ইমেইল ঠিকানা *
+                    {t('ইমেইল ঠিকানা *', 'Email Address *')}
                   </label>
                   <div className="relative">
                     <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -680,7 +770,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                     htmlFor="auth-password"
                     className="block text-xs font-medium text-slate-700 mb-1"
                   >
-                    পাসওয়ার্ড *
+                    {t('পাসওয়ার্ড *', 'Password *')}
                   </label>
                   <div className="relative">
                     <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -691,7 +781,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                       minLength={6}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="কমপক্ষে ৬ অক্ষর"
+                      placeholder={t('কমপক্ষে ৬ অক্ষর', 'Minimum 6 characters')}
                       className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                     />
                   </div>
@@ -705,7 +795,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                       htmlFor="auth-department"
                       className="block text-xs font-medium text-slate-700 mb-1"
                     >
-                      টেকনোলজি / ডিপার্টমেন্ট *
+                      {t('টেকনোলজি / ডিপার্টমেন্ট *', 'Technology / Department *')}
                     </label>
                     <div className="relative">
                       <Building2 className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -719,7 +809,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                       >
                         {BSPI_DEPARTMENTS.map((dept) => (
                           <option key={dept} value={dept}>
-                            {dept}
+                            {localizeDepartment(dept, lang)}
                           </option>
                         ))}
                       </select>
@@ -734,7 +824,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                             htmlFor="auth-roll"
                             className="block text-xs font-medium text-slate-700 mb-1"
                           >
-                            বোর্ড রোল নম্বর *
+                            {t('বোর্ড রোল নম্বর *', 'Board Roll Number *')}
                           </label>
                           <div className="relative">
                             <IdCard className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -745,7 +835,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                               maxLength={40}
                               value={rollNumber}
                               onChange={(e) => setRollNumber(e.target.value)}
-                              placeholder="যেমন: 654321"
+                              placeholder={t('যেমন: 654321', 'e.g. 654321')}
                               className="w-full pl-8 pr-2.5 py-2 text-sm bg-white border border-slate-300 rounded-lg font-mono"
                             />
                           </div>
@@ -756,7 +846,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                             htmlFor="auth-reg"
                             className="block text-xs font-medium text-slate-700 mb-1"
                           >
-                            রেজিস্ট্রেশন নম্বর
+                            {t('রেজিস্ট্রেশন নম্বর', 'Registration Number')}
                           </label>
                           <input
                             id="auth-reg"
@@ -764,7 +854,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                             maxLength={40}
                             value={regNumber}
                             onChange={(e) => setRegNumber(e.target.value)}
-                            placeholder="যেমন: 1502234567"
+                            placeholder={t('যেমন: 1502234567', 'e.g. 1502234567')}
                             className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg font-mono"
                           />
                         </div>
@@ -776,7 +866,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                             htmlFor="auth-shift"
                             className="block text-xs font-medium text-slate-700 mb-1"
                           >
-                            শিফট *
+                            {t('শিফট *', 'Shift *')}
                           </label>
                           <div className="relative">
                             <Clock className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -790,7 +880,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                             >
                               {SHIFTS.map((s) => (
                                 <option key={s} value={s}>
-                                  {SHIFT_BN[s] ?? s}
+                                  {localizeShift(s, lang)}
                                 </option>
                               ))}
                             </select>
@@ -802,7 +892,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                             htmlFor="auth-semester"
                             className="block text-xs font-medium text-slate-700 mb-1"
                           >
-                            সেমিস্টার *
+                            {t('সেমিস্টার *', 'Semester *')}
                           </label>
                           <select
                             id="auth-semester"
@@ -814,7 +904,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                           >
                             {SEMESTERS.map((sem) => (
                               <option key={sem} value={sem}>
-                                {SEMESTER_BN[sem]}
+                                {localizeSemester(sem, lang)}
                               </option>
                             ))}
                           </select>
@@ -827,7 +917,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                             htmlFor="auth-batch"
                             className="block text-xs font-medium text-slate-700 mb-1"
                           >
-                            ব্যাচ (Batch)
+                            {t('ব্যাচ (Batch)', 'Batch')}
                           </label>
                           <input
                             id="auth-batch"
@@ -835,7 +925,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                             maxLength={30}
                             value={batch}
                             onChange={(e) => setBatch(e.target.value)}
-                            placeholder="যেমন: ২০২৩"
+                            placeholder={t('যেমন: ২০২৩', 'e.g. 2023')}
                             className="w-full px-2.5 py-2 text-xs bg-white border border-slate-300 rounded-lg"
                           />
                         </div>
@@ -844,7 +934,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                             htmlFor="auth-section"
                             className="block text-xs font-medium text-slate-700 mb-1"
                           >
-                            সেকশন (Section)
+                            {t('সেকশন (Section)', 'Section')}
                           </label>
                           <input
                             id="auth-section"
@@ -852,7 +942,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                             maxLength={20}
                             value={section}
                             onChange={(e) => setSection(e.target.value)}
-                            placeholder="যেমন: A / B"
+                            placeholder={t('যেমন: A / B', 'e.g. A / B')}
                             className="w-full px-2.5 py-2 text-xs bg-white border border-slate-300 rounded-lg"
                           />
                         </div>
@@ -864,7 +954,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                             htmlFor="auth-phone-st"
                             className="block text-xs font-medium text-slate-700 mb-1"
                           >
-                            মোবাইল
+                            {t('মোবাইল', 'Mobile')}
                           </label>
                           <input
                             id="auth-phone-st"
@@ -881,7 +971,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                             htmlFor="auth-session"
                             className="block text-xs font-medium text-slate-700 mb-1"
                           >
-                            সেশন
+                            {t('সেশন', 'Session')}
                           </label>
                           <input
                             id="auth-session"
@@ -889,7 +979,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                             maxLength={30}
                             value={sessionYear}
                             onChange={(e) => setSessionYear(e.target.value)}
-                            placeholder="২০২৩-২৪"
+                            placeholder="2023-24"
                             className="w-full px-2.5 py-2 text-xs bg-white border border-slate-300 rounded-lg"
                           />
                         </div>
@@ -898,7 +988,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                             htmlFor="auth-blood"
                             className="block text-xs font-medium text-slate-700 mb-1"
                           >
-                            রক্তের গ্রুপ
+                            {t('রক্তের গ্রুপ', 'Blood Group')}
                           </label>
                           <select
                             id="auth-blood"
@@ -906,7 +996,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                             onChange={(e) => setBloodGroup(e.target.value)}
                             className="w-full px-2 py-2 text-xs bg-white border border-slate-300 rounded-lg"
                           >
-                            <option value="">ঐচ্ছিক</option>
+                            <option value="">{t('ঐচ্ছিক', 'Optional')}</option>
                             {BLOOD_GROUPS.map((bg) => (
                               <option key={bg} value={bg}>
                                 {bg}
@@ -936,9 +1026,15 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                         />
                         <span className="text-xs text-slate-700 leading-relaxed">
                           <strong className="font-semibold text-slate-900">
-                            অতিথি শিক্ষক (Guest Teacher)
+                            {t(
+                              'অতিথি শিক্ষক (Guest Teacher)',
+                              'Guest / Part-Time Teacher',
+                            )}
                           </strong>{' '}
-                          — উভয় শিফটে (১ম ও ২য় শিফট) ক্লাস নিলে এটি চালু করুন
+                          {t(
+                            '— উভয় শিফটে (১ম ও ২য় শিফট) ক্লাস নিলে এটি চালু করুন',
+                            '— Enable if teaching classes across both shifts',
+                          )}
                         </span>
                       </label>
 
@@ -948,7 +1044,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                             htmlFor="auth-designation"
                             className="block text-xs font-medium text-slate-700 mb-1"
                           >
-                            পদবি *
+                            {t('পদবি *', 'Designation *')}
                           </label>
                           <select
                             id="auth-designation"
@@ -969,7 +1065,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                             htmlFor="auth-teacher-shift"
                             className="block text-xs font-medium text-slate-700 mb-1"
                           >
-                            ক্লাস শিফট *
+                            {t('ক্লাস শিফট *', 'Class Shift *')}
                           </label>
                           <select
                             id="auth-teacher-shift"
@@ -981,7 +1077,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                           >
                             {FACULTY_SHIFTS.map((s) => (
                               <option key={s} value={s}>
-                                {SHIFT_BN[s] ?? s}
+                                {localizeShift(s, lang)}
                               </option>
                             ))}
                           </select>
@@ -994,7 +1090,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                             htmlFor="auth-phone-tr"
                             className="block text-xs font-medium text-slate-700 mb-1"
                           >
-                            মোবাইল নম্বর
+                            {t('মোবাইল নম্বর', 'Mobile Number')}
                           </label>
                           <div className="relative">
                             <Phone className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1015,7 +1111,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                             htmlFor="auth-qual"
                             className="block text-xs font-medium text-slate-700 mb-1"
                           >
-                            শিক্ষাগত যোগ্যতা
+                            {t('শিক্ষাগত যোগ্যতা', 'Qualification')}
                           </label>
                           <input
                             id="auth-qual"
@@ -1023,7 +1119,10 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                             maxLength={160}
                             value={qualification}
                             onChange={(e) => setQualification(e.target.value)}
-                            placeholder="যেমন: B.Sc in CSE"
+                            placeholder={t(
+                              'যেমন: B.Sc in CSE',
+                              'e.g. B.Sc in CSE',
+                            )}
                             className="w-full px-2.5 py-2 text-xs bg-white border border-slate-300 rounded-lg"
                           />
                         </div>
@@ -1034,7 +1133,10 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                           htmlFor="auth-subjects"
                           className="block text-xs font-medium text-slate-700 mb-1"
                         >
-                          পাঠদানের বিষয়সমূহ (ঐচ্ছিক)
+                          {t(
+                            'পাঠদানের বিষয়সমূহ (ঐচ্ছিক)',
+                            'Subjects Taught (Optional)',
+                          )}
                         </label>
                         <input
                           id="auth-subjects"
@@ -1042,7 +1144,10 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                           maxLength={240}
                           value={subjects}
                           onChange={(e) => setSubjects(e.target.value)}
-                          placeholder="যেমন: Python Programming, Data Structure"
+                          placeholder={t(
+                            'যেমন: Python Programming, Data Structure',
+                            'e.g. Python Programming, Data Structure',
+                          )}
                           className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
                         />
                       </div>
@@ -1074,13 +1179,19 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
               >
                 {loading
                   ? mode === 'login'
-                    ? 'সাইন ইন হচ্ছে...'
-                    : 'অ্যাকাউন্ট ও প্রোফাইল তৈরি হচ্ছে...'
+                    ? t('সাইন ইন হচ্ছে...', 'Signing in...')
+                    : t(
+                        'অ্যাকাউন্ট ও প্রোফাইল তৈরি হচ্ছে...',
+                        'Creating account & profile...',
+                      )
                   : mode === 'login'
-                    ? 'সাইন ইন করুন'
+                    ? t('সাইন ইন করুন', 'Sign In')
                     : accountCategory === 'student'
-                      ? 'শিক্ষার্থী প্রোফাইল তৈরি করুন'
-                      : 'শিক্ষক প্রোফাইল তৈরি করুন'}
+                      ? t(
+                          'শিক্ষার্থী প্রোফাইল তৈরি করুন',
+                          'Create Student Profile',
+                        )
+                      : t('শিক্ষক প্রোফাইল তৈরি করুন', 'Create Faculty Profile')}
               </button>
             </form>
           </motion.div>
@@ -1118,33 +1229,56 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
           >
             <div className="max-w-xl rounded-2xl bg-slate-950/65 backdrop-blur-md border border-white/15 p-8 text-white shadow-2xl">
               <p className="text-xs font-medium text-blue-200 tracking-wide mb-2.5 tabular-nums">
-                স্থাপিত {BSPI_INSTITUTE.established} · কাপ্তাই, রাঙ্গামাটি · কোড{' '}
-                {BSPI_INSTITUTE.instituteCode}
+                {t(
+                  `স্থাপিত ${BSPI_INSTITUTE.established} · কাপ্তাই, রাঙ্গামাটি · কোড ${BSPI_INSTITUTE.instituteCode}`,
+                  `Est. ${BSPI_INSTITUTE.established} · Kaptai, Rangamati · Code ${BSPI_INSTITUTE.instituteCode}`,
+                )}
               </p>
               <h2 className="text-2xl xl:text-3xl font-bold tracking-tight leading-snug text-balance">
-                বাংলাদেশ সুইডেন পলিটেকনিক ইনস্টিটিউট — শিক্ষার্থী ও শিক্ষকদের সম্মিলিত পোর্টাল।
+                {t(
+                  'বাংলাদেশ সুইডেন পলিটেকনিক ইনস্টিটিউট — শিক্ষার্থী ও শিক্ষকদের সম্মিলিত পোর্টাল।',
+                  'Bangladesh Sweden Polytechnic Institute — Unified Student & Faculty Portal.',
+                )}
               </h2>
               <p className="mt-2.5 text-sm text-slate-300 leading-relaxed">
-                প্রতিটি শিক্ষার্থী ও শিক্ষকের পূর্ণ বায়োডাটা প্রোফাইল, ১ম ও ২য় শিফট এবং উভয় শিফটের অতিথি শিক্ষকদের রুটিন, নোটিশ ও AI সহায়তা এক জায়গায়।
+                {t(
+                  'প্রতিটি শিক্ষার্থী ও শিক্ষকের পূর্ণ বায়োডাটা প্রোফাইল, ১ম ও ২য় শিফট এবং উভয় শিফটের অতিথি শিক্ষকদের রুটিন, নোটিশ ও AI সহায়তা এক জায়গায়।',
+                  'Complete student and faculty bio-data profiles, 1st & 2nd shift schedules, guest faculty timetables, official notices, and AI academic tools in one place.',
+                )}
               </p>
 
               <div className="mt-6 pt-5 border-t border-white/15 grid grid-cols-3 gap-5 text-sm">
                 <div>
-                  <p className="font-semibold text-white">৬টি টেকনোলজি</p>
+                  <p className="font-semibold text-white">
+                    {t('৬টি টেকনোলজি', '6 Technologies')}
+                  </p>
                   <p className="text-xs text-slate-300 mt-1">
-                    CST, Electrical, Mechanical, Automobile, Construction ও Civil (Wood)
+                    {t(
+                      'CST, Electrical, Mechanical, Automobile, Construction ও Civil (Wood)',
+                      'CST, Electrical, Mechanical, Automobile, Construction & Civil (Wood)',
+                    )}
                   </p>
                 </div>
                 <div>
-                  <p className="font-semibold text-white">শিক্ষার্থী ও শিক্ষক প্রোফাইল</p>
+                  <p className="font-semibold text-white">
+                    {t('শিক্ষার্থী ও শিক্ষক প্রোফাইল', 'Student & Faculty Profiles')}
+                  </p>
                   <p className="text-xs text-slate-300 mt-1">
-                    রোল, ছবি, যোগ্যতা ও উভয় শিফটের তথ্য
+                    {t(
+                      'রোল, ছবি, যোগ্যতা ও উভয় শিফটের তথ্য',
+                      'Roll numbers, photos, qualifications & shift records',
+                    )}
                   </p>
                 </div>
                 <div>
-                  <p className="font-semibold text-white">প্রবিধান ২০২২ ও AI</p>
+                  <p className="font-semibold text-white">
+                    {t('প্রবিধান ২০২২ ও AI', 'Prob-2022 & AI')}
+                  </p>
                   <p className="text-xs text-slate-300 mt-1">
-                    বুকলিস্ট, নোটিশ সারাংশ ও PDF সহায়তা
+                    {t(
+                      'বুকলিস্ট, নোটিশ সারাংশ ও PDF সহায়তা',
+                      'Booklists, notice summaries & PDF tools',
+                    )}
                   </p>
                 </div>
               </div>

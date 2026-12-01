@@ -49,6 +49,7 @@ import {
 import {
   assignUserRole,
   extractSheetFromImage,
+  type ExtractedFacultyItem,
   type ExtractedSheetResponse,
 } from '../lib/api';
 import {
@@ -64,7 +65,17 @@ import {
   type ValidatedFacultyImportRow,
   type ValidatedStudentImportRow,
 } from '../lib/bspiImport';
-import { prepareSheetScanImage } from '../lib/imageUtils';
+import {
+  cropPortraitBoxToProfilePhoto,
+  prepareSheetScanImage,
+} from '../lib/imageUtils';
+import {
+  localizeDepartment,
+  localizeRole,
+  localizeSemester,
+  localizeShift,
+  useLanguage,
+} from '../lib/i18n';
 import {
   deleteStudentDirectoryRecord,
   fetchStudentPrivateInfo,
@@ -116,29 +127,15 @@ interface AdminPanelProps {
 
 type AdminSubTab = 'overview' | 'students' | 'faculty' | 'roles' | 'import';
 
-const SEMESTER_BN: Record<SemesterType, string> = {
-  '1st Semester': '১ম সেমিস্টার',
-  '2nd Semester': '২য় সেমিস্টার',
-  '3rd Semester': '৩য় সেমিস্টার',
-  '4th Semester': '৪র্থ সেমিস্টার',
-  '5th Semester': '৫ম সেমিস্টার',
-  '6th Semester': '৬ষ্ঠ সেমিস্টার',
-  '7th Semester': '৭ম সেমিস্টার',
-  '8th Semester': '৮ম সেমিস্টার',
-};
-
-const SHIFT_BN: Record<string, string> = {
-  '1st Shift': '১ম শিফট',
-  '2nd Shift': '২য় শিফট',
-  'Both Shifts': 'উভয় শিফট (১ম ও ২য়)',
-};
-
-const ROLE_BN: Record<UserRole, string> = {
-  admin: 'সুপার অ্যাডমিন (Admin)',
-  manager: 'ক্যাম্পাস ম্যানেজার (Manager)',
-  teacher: 'শিক্ষক (Teacher)',
-  student: 'শিক্ষার্থী (Student)',
-};
+interface ScannedSheetPageItem {
+  id: string;
+  fileName: string;
+  previewUrl: string;
+  count: number;
+  detectedKind: ImportEntityKind;
+  department?: string;
+  error?: string;
+}
 
 export function AdminPanel({
   profile,
@@ -152,6 +149,7 @@ export function AdminPanel({
   onSelectBioTarget,
 }: AdminPanelProps) {
   const { showToast } = useToast();
+  const { lang, t } = useLanguage();
   const isSuperAdmin = profile.role === 'admin';
   const [subTab, setSubTab] = useState<AdminSubTab>('overview');
   const [panelError, setPanelError] = useState<string | null>(null);
@@ -259,8 +257,16 @@ export function AdminPanel({
     null,
   );
   const [scannedSheetSummary, setScannedSheetSummary] = useState<string | null>(null);
+  const [scanErrorMessage, setScanErrorMessage] = useState<string | null>(null);
+  const [lastScannedFile, setLastScannedFile] = useState<File | null>(null);
   const [rawScannedSheet, setRawScannedSheet] =
     useState<ExtractedSheetResponse | null>(null);
+  const [scannedPages, setScannedPages] = useState<ScannedSheetPageItem[]>([]);
+  const [scanProgress, setScanProgress] = useState<{
+    current: number;
+    total: number;
+    fileName: string;
+  } | null>(null);
   const [rawBulkRows, setRawBulkRows] = useState<ExtractedRawBulkRows | null>(null);
 
   // Separate pre- & post-upload metadata defaults/overrides
@@ -533,13 +539,17 @@ export function AdminPanel({
       setConfirmDeleteKey(null);
       showToast({
         type: 'info',
-        title: 'তথ্য মুছে ফেলা হয়েছে',
+        title: t('তথ্য মুছে ফেলা হয়েছে', 'Record deleted'),
         description: label,
       });
     } catch (err) {
       const msg = formatFirebaseError(err);
       setPanelError(msg);
-      showToast({ type: 'error', title: 'মুছতে ব্যর্থ হয়েছে', description: msg });
+      showToast({
+        type: 'error',
+        title: t('মুছতে ব্যর্থ হয়েছে', 'Delete failed'),
+        description: msg,
+      });
     } finally {
       setDeletingRecordId(null);
     }
@@ -555,10 +565,16 @@ export function AdminPanel({
       target.email?.toLowerCase() === profile.email.toLowerCase() ||
       target.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL
     ) {
-      const msg =
-        'সুরক্ষার কারণে নিজের অথবা মূল সুপার অ্যাডমিনের রোল পরিবর্তন করা যাবে না।';
+      const msg = t(
+        'সুরক্ষার কারণে নিজের অথবা মূল সুপার অ্যাডমিনের রোল পরিবর্তন করা যাবে না।',
+        'For security, your own role or the primary super admin role cannot be changed.',
+      );
       setPanelError(msg);
-      showToast({ type: 'error', title: 'রোল পরিবর্তন সুরক্ষিত', description: msg });
+      showToast({
+        type: 'error',
+        title: t('রোল পরিবর্তন সুরক্ষিত', 'Role change protected'),
+        description: msg,
+      });
       return;
     }
 
@@ -572,17 +588,24 @@ export function AdminPanel({
         role,
         department: target.department,
       });
+      const roleName = localizeRole(res.role, lang);
       if (res.pending) {
         showToast({
           type: 'info',
-          title: 'প্রি-সাইনআপ রোল আমন্ত্রণ সেভ হয়েছে',
-          description: `${res.email} প্রথমবার ভেরিফায়েড সাইন-ইন করলে স্বয়ংক্রিয়ভাবে ${ROLE_BN[res.role]} অ্যাক্সেস পাবেন।`,
+          title: t('প্রি-সাইনআপ রোল আমন্ত্রণ সেভ হয়েছে', 'Pre-signup role invite saved'),
+          description: t(
+            `${res.email} প্রথমবার ভেরিফায়েড সাইন-ইন করলে স্বয়ংক্রিয়ভাবে ${roleName} অ্যাক্সেস পাবেন।`,
+            `${res.email} will automatically receive ${roleName} access upon first verified sign-in.`,
+          ),
         });
       } else {
         showToast({
           type: 'success',
-          title: 'ইউজারের রোল আপডেট হয়েছে',
-          description: `${res.email || res.uid} → ${ROLE_BN[res.role]}। নতুন রোল কার্যকর হতে ওই ইউজারকে রিলোড বা পুনরায় সাইন-ইন করতে হবে।`,
+          title: t('ইউজারের রোল আপডেট হয়েছে', 'User role updated'),
+          description: t(
+            `${res.email || res.uid} → ${roleName}। নতুন রোল কার্যকর হতে ওই ইউজারকে রিলোড বা পুনরায় সাইন-ইন করতে হবে।`,
+            `${res.email || res.uid} → ${roleName}. Ask them to reload or sign in again to apply the new role.`,
+          ),
         });
       }
       if (res.uid) {
@@ -597,11 +620,13 @@ export function AdminPanel({
       }
     } catch (err) {
       const msg =
-        err instanceof Error ? err.message : 'রোল পরিবর্তন করা যায়নি।';
+        err instanceof Error
+          ? err.message
+          : t('রোল পরিবর্তন করা যায়নি।', 'Could not update role.');
       setPanelError(msg);
       showToast({
         type: 'error',
-        title: 'রোল পরিবর্তন ব্যর্থ',
+        title: t('রোল পরিবর্তন ব্যর্থ', 'Role update failed'),
         description: msg,
       });
     } finally {
@@ -642,7 +667,7 @@ export function AdminPanel({
       }
       showToast({
         type: 'info',
-        title: 'পেন্ডিং রোল আমন্ত্রণ বাতিল হয়েছে',
+        title: t('পেন্ডিং রোল আমন্ত্রণ বাতিল হয়েছে', 'Pending invite revoked'),
         description: invite.email,
       });
     } catch (err) {
@@ -650,7 +675,7 @@ export function AdminPanel({
       setPanelError(msg);
       showToast({
         type: 'error',
-        title: 'বাতিল করতে ব্যর্থ',
+        title: t('বাতিল করতে ব্যর্থ', 'Revoke failed'),
         description: msg,
       });
     } finally {
@@ -680,16 +705,21 @@ export function AdminPanel({
       }
       showToast({
         type: 'success',
-        title: 'শিক্ষক হিসেবে অনুমোদিত হয়েছে',
-        description: `${faculty.full_name} এখন শিক্ষক প্যানেল ব্যবহার করতে পারবেন।`,
+        title: t('শিক্ষক হিসেবে অনুমোদিত হয়েছে', 'Teacher approved'),
+        description: t(
+          `${faculty.full_name} এখন শিক্ষক প্যানেল ব্যবহার করতে পারবেন।`,
+          `${faculty.full_name} can now access the Teacher Panel.`,
+        ),
       });
     } catch (err) {
       const msg =
-        err instanceof Error ? err.message : 'অনুমোদন সম্পন্ন করা যায়নি।';
+        err instanceof Error
+          ? err.message
+          : t('অনুমোদন সম্পন্ন করা যায়নি।', 'Approval could not be completed.');
       setPanelError(msg);
       showToast({
         type: 'error',
-        title: 'অনুমোদন ব্যর্থ হয়েছে',
+        title: t('অনুমোদন ব্যর্থ হয়েছে', 'Approval failed'),
         description: msg,
       });
     } finally {
@@ -722,7 +752,11 @@ export function AdminPanel({
     setFacultyPreview(null);
     setScannedImagePreviewUrl(null);
     setScannedSheetSummary(null);
+    setScanErrorMessage(null);
+    setLastScannedFile(null);
     setRawScannedSheet(null);
+    setScannedPages([]);
+    setScanProgress(null);
     setRawBulkRows(null);
     setAutoSavedSummary(null);
     setPanelError(null);
@@ -758,11 +792,11 @@ export function AdminPanel({
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast({
       type: 'info',
-      title: 'নমুনা টেমপ্লেট ডাউনলোড হয়েছে',
+      title: t('নমুনা টেমপ্লেট ডাউনলোড হয়েছে', 'Sample template downloaded'),
       description:
         kind === 'students'
-          ? 'শিক্ষার্থী CSV টেমপ্লেট ডাউনলোড হয়েছে।'
-          : 'শিক্ষক CSV টেমপ্লেট ডাউনলোড হয়েছে।',
+          ? t('শিক্ষার্থী CSV টেমপ্লেট ডাউনলোড হয়েছে।', 'Student CSV template downloaded.')
+          : t('শিক্ষক CSV টেমপ্লেট ডাউনলোড হয়েছে।', 'Faculty CSV template downloaded.'),
     });
   }
 
@@ -958,6 +992,7 @@ export function AdminPanel({
               contact_email: facultyRow.contact_email,
               qualification: facultyRow.qualification,
               subjects: facultyRow.subjects,
+              photo_url: facultyRow.photo_url ?? '',
               verification_status: 'verified',
               created_by: profile.uid,
               created_at: serverTimestamp(),
@@ -991,6 +1026,7 @@ export function AdminPanel({
                   contact_email: row.contact_email || existing.contact_email || '',
                   qualification: row.qualification || existing.qualification || '',
                   subjects: row.subjects || existing.subjects || '',
+                  photo_url: row.photo_url || existing.photo_url || '',
                   verification_status: existing.verification_status ?? 'verified',
                 });
                 updatedCount += 1;
@@ -1006,17 +1042,29 @@ export function AdminPanel({
         }
       }
 
-      const entityLabel = targetKind === 'students' ? 'শিক্ষার্থীর' : 'শিক্ষকের';
+      const entityLabelBn = targetKind === 'students' ? 'শিক্ষার্থীর' : 'শিক্ষকের';
+      const entityLabelEn = targetKind === 'students' ? 'student' : 'faculty';
       const detailParts: string[] = [];
-      if (createdCount > 0) detailParts.push(`${createdCount}টি নতুন যুক্ত`);
-      if (updatedCount > 0) detailParts.push(`${updatedCount}টি আপডেট`);
+      if (createdCount > 0) {
+        detailParts.push(
+          t(`${createdCount}টি নতুন যুক্ত`, `${createdCount} created`),
+        );
+      }
+      if (updatedCount > 0) {
+        detailParts.push(
+          t(`${updatedCount}টি আপডেট`, `${updatedCount} updated`),
+        );
+      }
 
       showToast({
         type: 'success',
         title: keepPreviewOnSuccess
-          ? 'ছবি স্ক্যান ও ডাটাবেস সেভ সম্পন্ন'
-          : 'বাল্ক ইম্পোর্ট সফল হয়েছে',
-        description: `${detailParts.join(' ও ') || `${totalCount}টি`} ${entityLabel} তথ্য ক্যাম্পাস ডাটাবেসে সেভ হয়েছে।`,
+          ? t('ছবি স্ক্যান ও ডাটাবেস সেভ সম্পন্ন', 'Image scan & database save complete')
+          : t('বাল্ক ইম্পোর্ট সফল হয়েছে', 'Bulk import complete'),
+        description: t(
+          `${detailParts.join(' ও ') || `${totalCount}টি`} ${entityLabelBn} তথ্য ক্যাম্পাস ডাটাবেসে সেভ হয়েছে।`,
+          `${detailParts.join(' & ') || totalCount} ${entityLabelEn} record(s) saved to the campus database.`,
+        ),
       });
 
       if (keepPreviewOnSuccess) {
@@ -1033,7 +1081,7 @@ export function AdminPanel({
       setPanelError(msg);
       showToast({
         type: 'error',
-        title: 'ইম্পোর্ট সম্পন্ন করা যায়নি',
+        title: t('ইম্পোর্ট সম্পন্ন করা যায়নি', 'Import failed'),
         description: msg,
       });
     } finally {
@@ -1059,21 +1107,23 @@ export function AdminPanel({
     const resolvedBatch = overrides.batch || '';
 
     const headerParts = [
-      resolvedDept,
-      resolvedShift,
-      targetKind === 'students' ? resolvedSemester : '',
+      resolvedDept ? localizeDepartment(resolvedDept, lang) : '',
+      resolvedShift ? localizeShift(resolvedShift, lang) : '',
+      targetKind === 'students' && resolvedSemester
+        ? localizeSemester(resolvedSemester, lang)
+        : '',
       targetKind === 'students' && resolvedSection
-        ? `সেকশন: ${resolvedSection}`
+        ? t(`সেকশন: ${resolvedSection}`, `Section: ${resolvedSection}`)
         : '',
       targetKind === 'students' && resolvedBatch
-        ? `ব্যাচ: ${resolvedBatch}`
+        ? t(`ব্যাচ: ${resolvedBatch}`, `Batch: ${resolvedBatch}`)
         : '',
-      resolvedSession ? `সেশন: ${resolvedSession}` : '',
+      resolvedSession ? t(`সেশন: ${resolvedSession}`, `Session: ${resolvedSession}`) : '',
     ].filter(Boolean);
     setScannedSheetSummary(
       headerParts.length > 0
         ? headerParts.join(' · ')
-        : 'ছবি থেকে তথ্য শনাক্ত করা হয়েছে',
+        : t('ছবি থেকে তথ্য শনাক্ত করা হয়েছে', 'Records extracted from uploaded photo(s)'),
     );
 
     if (targetKind === 'students') {
@@ -1136,7 +1186,13 @@ export function AdminPanel({
           overrides.shift ||
           (typeof record.shift === 'string' && record.shift.trim()
             ? record.shift
-            : resolvedShift),
+            : resolvedShift || 'Both Shifts'),
+        is_guest_teacher:
+          typeof record.is_guest_teacher === 'boolean'
+            ? record.is_guest_teacher
+              ? 'true'
+              : 'false'
+            : record.is_guest_teacher,
       },
     }));
     const facultyResult = validateFacultyImportRecords(items, [
@@ -1146,14 +1202,22 @@ export function AdminPanel({
       'shift',
       'contact_phone',
       'contact_email',
+      'photo_url',
     ]);
     return { targetKind, studentResult: null, facultyResult };
   }
 
-  function recomputeActivePreview(nextOverrides: BulkImportDefaults) {
-    if (rawScannedSheet) {
+  function recomputeActivePreview(
+    nextOverrides: BulkImportDefaults,
+    overrideSheet?: ExtractedSheetResponse | null,
+    overrideBulk?: ExtractedRawBulkRows | null,
+  ) {
+    const activeSheet = overrideSheet === undefined ? rawScannedSheet : overrideSheet;
+    const activeBulk = overrideBulk === undefined ? rawBulkRows : overrideBulk;
+
+    if (activeSheet) {
       setAutoSavedSummary(null);
-      const built = buildPreviewFromExtractedSheet(rawScannedSheet, nextOverrides);
+      const built = buildPreviewFromExtractedSheet(activeSheet, nextOverrides);
       if (built.targetKind === 'students' && built.studentResult) {
         setStudentPreview(built.studentResult);
         setFacultyPreview(null);
@@ -1164,11 +1228,11 @@ export function AdminPanel({
       return;
     }
 
-    if (rawBulkRows) {
+    if (activeBulk) {
       setAutoSavedSummary(null);
       const validated = validateBulkItemsWithDefaults(
-        rawBulkRows.items,
-        rawBulkRows.detectedColumns,
+        activeBulk.items,
+        activeBulk.detectedColumns,
         importKind,
         nextOverrides,
       );
@@ -1180,6 +1244,17 @@ export function AdminPanel({
         setStudentPreview(null);
       }
     }
+  }
+
+  function getCurrentOverrides(): BulkImportDefaults {
+    return {
+      department: importDeptOverride.trim(),
+      shift: importShiftOverride.trim(),
+      semester: importSemesterOverride.trim(),
+      section: importSectionOverride.trim(),
+      batch: importBatchOverride.trim(),
+      session: importSessionOverride.trim(),
+    };
   }
 
   function handleImportOverrideChange(patch: Partial<BulkImportDefaults>) {
@@ -1201,20 +1276,68 @@ export function AdminPanel({
     recomputeActivePreview(nextOverrides);
   }
 
-  async function handleSheetImageFile(file: File) {
+  function handleRemovePreviewRow(rowNumber: number) {
+    const indexToDrop = rowNumber - 1;
+    if (indexToDrop < 0) return;
+    const overrides = getCurrentOverrides();
+
+    if (rawScannedSheet) {
+      const nextSheet: ExtractedSheetResponse =
+        importKind === 'students'
+          ? {
+              ...rawScannedSheet,
+              students: rawScannedSheet.students.filter((_, idx) => idx !== indexToDrop),
+            }
+          : {
+              ...rawScannedSheet,
+              faculty: rawScannedSheet.faculty.filter((_, idx) => idx !== indexToDrop),
+            };
+      setRawScannedSheet(nextSheet);
+      recomputeActivePreview(overrides, nextSheet, null);
+      return;
+    }
+
+    if (rawBulkRows) {
+      const nextBulk: ExtractedRawBulkRows = {
+        ...rawBulkRows,
+        items: rawBulkRows.items.filter((item) => item.rowNumber !== rowNumber),
+      };
+      setRawBulkRows(nextBulk);
+      recomputeActivePreview(overrides, null, nextBulk);
+    }
+  }
+
+  async function handleSheetImageFiles(
+    inputFiles: File[] | File,
+    append = false,
+  ) {
+    const files = (Array.isArray(inputFiles) ? inputFiles : [inputFiles]).filter(
+      (f) => f && f.size > 0,
+    );
+    if (files.length === 0) return;
+
     setScanningImage(true);
     setPanelError(null);
-    setSelectedFileName(file.name);
-    setStudentPreview(null);
-    setFacultyPreview(null);
-    setScannedImagePreviewUrl(null);
-    setScannedSheetSummary(null);
-    setRawScannedSheet(null);
+    setScanErrorMessage(null);
+    setLastScannedFile(files[0]);
+    setSelectedFileName(
+      files.length === 1
+        ? files[0].name
+        : t(`${files.length}টি ছবি`, `${files.length} photos`),
+    );
     setRawBulkRows(null);
     setAutoSavedSummary(null);
 
-    // Capture any values the admin explicitly chose BEFORE picking the image
-    const preSelected: BulkImportDefaults = {
+    if (!append) {
+      setStudentPreview(null);
+      setFacultyPreview(null);
+      setScannedImagePreviewUrl(null);
+      setScannedSheetSummary(null);
+      setRawScannedSheet(null);
+      setScannedPages([]);
+    }
+
+    const manualOverrides: BulkImportDefaults = {
       department: importDeptOverride.trim(),
       shift: importShiftOverride.trim(),
       semester: importSemesterOverride.trim(),
@@ -1223,35 +1346,192 @@ export function AdminPanel({
       session: importSessionOverride.trim(),
     };
 
+    const existingStudents: Array<Record<string, unknown>> = append
+      ? [...(rawScannedSheet?.students ?? [])]
+      : [];
+    const existingFaculty: ExtractedFacultyItem[] = append
+      ? [...(rawScannedSheet?.faculty ?? [])]
+      : [];
+    const collectedPages: ScannedSheetPageItem[] = append ? [...scannedPages] : [];
+    let resolvedKind: ImportEntityKind =
+      append && rawScannedSheet ? rawScannedSheet.detectedKind : 'students';
+    let lastHeaderDept =
+      append && rawScannedSheet ? rawScannedSheet.headerDepartment : '';
+    let lastHeaderShift = append && rawScannedSheet ? rawScannedSheet.headerShift : '';
+    let lastHeaderSemester =
+      append && rawScannedSheet ? rawScannedSheet.headerSemester : '';
+    let lastHeaderSession =
+      append && rawScannedSheet ? rawScannedSheet.headerSession : '';
+    let successPages = 0;
+
     try {
-      const prepared = await prepareSheetScanImage(file);
-      setScannedImagePreviewUrl(prepared.previewUrl);
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        setScanProgress({
+          current: i + 1,
+          total: files.length,
+          fileName: file.name,
+        });
+        try {
+          const prepared = await prepareSheetScanImage(file);
+          if (i === 0 && !append) {
+            setScannedImagePreviewUrl(prepared.previewUrl);
+          }
 
-      const extracted = await extractSheetFromImage(accessToken, {
-        kindHint: 'auto',
-        mimeType: prepared.mimeType,
-        base64Data: prepared.base64Data,
-      });
+          const extracted = await extractSheetFromImage(accessToken, {
+            kindHint: append ? resolvedKind : 'auto',
+            mimeType: prepared.mimeType,
+            base64Data: prepared.base64Data,
+          });
 
-      setRawScannedSheet(extracted);
+          const pageKind: ImportEntityKind =
+            extracted.detectedKind === 'faculty' ||
+            (extracted.faculty.length > 0 && extracted.students.length === 0)
+              ? 'faculty'
+              : 'students';
 
-      const mergedOverrides: BulkImportDefaults = {
-        department: preSelected.department || extracted.headerDepartment || '',
-        shift: preSelected.shift || extracted.headerShift || '',
-        semester: preSelected.semester || extracted.headerSemester || '',
-        section: preSelected.section || '',
-        batch: preSelected.batch || '',
-        session: preSelected.session || extracted.headerSession || '',
+          if (!append && i === 0) {
+            resolvedKind = pageKind;
+          }
+
+          if (extracted.headerDepartment) {
+            lastHeaderDept = extracted.headerDepartment;
+          }
+          if (extracted.headerShift) lastHeaderShift = extracted.headerShift;
+          if (extracted.headerSemester) {
+            lastHeaderSemester = extracted.headerSemester;
+          }
+          if (extracted.headerSession) lastHeaderSession = extracted.headerSession;
+
+          if (pageKind === 'faculty' && extracted.faculty.length > 0) {
+            resolvedKind = 'faculty';
+            const withPortraits = await Promise.all(
+              extracted.faculty.map(async (item) => {
+                const cropped = item.photo_box
+                  ? await cropPortraitBoxToProfilePhoto(
+                      prepared.previewUrl,
+                      item.photo_box,
+                    )
+                  : '';
+                return {
+                  ...item,
+                  department:
+                    item.department ||
+                    extracted.headerDepartment ||
+                    manualOverrides.department ||
+                    '',
+                  shift:
+                    item.shift ||
+                    extracted.headerShift ||
+                    manualOverrides.shift ||
+                    'Both Shifts',
+                  photo_url: cropped || item.photo_url || '',
+                };
+              }),
+            );
+            existingFaculty.push(...withPortraits);
+          } else {
+            const normalizedStudents = extracted.students.map((item) => ({
+              ...item,
+              department:
+                item.department ||
+                extracted.headerDepartment ||
+                manualOverrides.department ||
+                '',
+              shift:
+                item.shift ||
+                extracted.headerShift ||
+                manualOverrides.shift ||
+                '',
+              semester:
+                item.semester ||
+                extracted.headerSemester ||
+                manualOverrides.semester ||
+                '',
+              session:
+                item.session ||
+                extracted.headerSession ||
+                manualOverrides.session ||
+                '',
+            }));
+            existingStudents.push(...normalizedStudents);
+          }
+
+          collectedPages.push({
+            id: `${Date.now()}-${i}-${file.name}`,
+            fileName: file.name,
+            previewUrl: prepared.previewUrl,
+            count:
+              pageKind === 'faculty'
+                ? extracted.faculty.length
+                : extracted.students.length,
+            detectedKind: pageKind,
+            department: extracted.headerDepartment || manualOverrides.department || undefined,
+          });
+          successPages += 1;
+        } catch (pageErr) {
+          const msg =
+            pageErr instanceof Error
+              ? pageErr.message
+              : t('ছবিটি স্ক্যান করা যায়নি।', 'Failed to scan this image.');
+          collectedPages.push({
+            id: `${Date.now()}-${i}-${file.name}`,
+            fileName: file.name,
+            previewUrl: '',
+            count: 0,
+            detectedKind: resolvedKind,
+            error: msg,
+          });
+        }
+      }
+
+      setScannedPages(collectedPages);
+
+      if (successPages === 0) {
+        const firstErr =
+          collectedPages.find((p) => p.error)?.error ||
+          t(
+            'ছবিটি স্ক্যান করা যায়নি। অনুগ্রহ করে পরিষ্কার JPG/PNG ছবি আপলোড করুন।',
+            'Could not scan image(s). Please upload clear JPG/PNG photos.',
+          );
+        setScanErrorMessage(firstErr);
+        setPanelError(firstErr);
+        showToast({
+          type: 'error',
+          title: t('ছবি স্ক্যান ব্যর্থ', 'Image scan failed'),
+          description: firstErr,
+        });
+        return;
+      }
+
+      const combinedSheet: ExtractedSheetResponse = {
+        detectedKind: resolvedKind,
+        headerDepartment:
+          files.length === 1 && !append ? lastHeaderDept : '',
+        headerShift: files.length === 1 && !append ? lastHeaderShift : '',
+        headerSemester:
+          files.length === 1 && !append ? lastHeaderSemester : '',
+        headerSession: files.length === 1 && !append ? lastHeaderSession : '',
+        students: existingStudents,
+        faculty: existingFaculty,
       };
 
-      setImportDeptOverride(mergedOverrides.department || '');
-      setImportShiftOverride(mergedOverrides.shift || '');
-      setImportSemesterOverride(mergedOverrides.semester || '');
-      setImportSectionOverride(mergedOverrides.section || '');
-      setImportBatchOverride(mergedOverrides.batch || '');
-      setImportSessionOverride(mergedOverrides.session || '');
+      setRawScannedSheet(combinedSheet);
 
-      const built = buildPreviewFromExtractedSheet(extracted, mergedOverrides);
+      // Preserve page-specific departments on multi-page scans; apply manual overrides only when chosen
+      const previewOverrides: BulkImportDefaults =
+        files.length === 1 && !append
+          ? {
+              department: manualOverrides.department || lastHeaderDept || '',
+              shift: manualOverrides.shift || lastHeaderShift || '',
+              semester: manualOverrides.semester || lastHeaderSemester || '',
+              section: manualOverrides.section || '',
+              batch: manualOverrides.batch || '',
+              session: manualOverrides.session || lastHeaderSession || '',
+            }
+          : manualOverrides;
+
+      const built = buildPreviewFromExtractedSheet(combinedSheet, previewOverrides);
       setImportKind(built.targetKind);
 
       if (built.targetKind === 'students' && built.studentResult) {
@@ -1261,16 +1541,22 @@ export function AdminPanel({
         if (result.validRows.length === 0) {
           showToast({
             type: 'error',
-            title: 'অতিরিক্ত তথ্য নির্বাচন প্রয়োজন',
+            title: t('অতিরিক্ত তথ্য নির্বাচন প্রয়োজন', 'More info needed'),
             description:
               result.invalidRows.length > 0
-                ? `${result.invalidRows.length}টি সারি পড়া হয়েছে—পাশের বা ওপরের অপশন থেকে বাদ পড়া তথ্য (যেমন সেমিস্টার/শিফট) সিলেক্ট করলেই সেভ করতে পারবেন।`
-                : 'ছবিতে কোনো শিক্ষার্থীর সারি শনাক্ত করা যায়নি। আরও পরিষ্কার ছবি দিন।',
+                ? t(
+                    `${result.invalidRows.length}টি সারি পড়া হয়েছে—ওপরের অপশন থেকে বাদ পড়া তথ্য (যেমন সেমিস্টার/শিফট) সিলেক্ট করলেই সেভ করতে পারবেন।`,
+                    `${result.invalidRows.length} row(s) detected—select missing fields (like semester/shift) above to save.`,
+                  )
+                : t(
+                    'ছবিতে কোনো শিক্ষার্থীর সারি শনাক্ত করা যায়নি। আরও পরিষ্কার ছবি দিন।',
+                    'No student rows detected. Try clearer photos.',
+                  ),
           });
           return;
         }
 
-        if (autoSaveScannedImage) {
+        if (autoSaveScannedImage && files.length === 1 && !append) {
           await commitValidatedImportRows({
             targetKind: 'students',
             studentRows: result.validRows,
@@ -1279,8 +1565,11 @@ export function AdminPanel({
         } else {
           showToast({
             type: 'info',
-            title: 'ছবি স্ক্যান সম্পন্ন',
-            description: `${result.validRows.length}টি সঠিক ও ${result.invalidRows.length}টি ত্রুটিপূর্ণ সারি পাওয়া গেছে।`,
+            title: t('ছবি স্ক্যান সম্পন্ন', 'Image scan complete'),
+            description: t(
+              `${result.validRows.length}টি সঠিক ও ${result.invalidRows.length}টি ত্রুটিপূর্ণ সারি পাওয়া গেছে। প্রয়োজনে প্রিভিউ দেখে সেভ করুন।`,
+              `Found ${result.validRows.length} valid and ${result.invalidRows.length} invalid row(s). Review and save below.`,
+            ),
           });
         }
       } else if (built.facultyResult) {
@@ -1290,16 +1579,22 @@ export function AdminPanel({
         if (result.validRows.length === 0) {
           showToast({
             type: 'error',
-            title: 'ছবি থেকে সঠিক ডাটা পাওয়া যায়নি',
+            title: t('ছবি থেকে সঠিক ডাটা পাওয়া যায়নি', 'No valid faculty data found'),
             description:
               result.invalidRows.length > 0
-                ? `${result.invalidRows.length}টি সারিতে ত্রুটি পাওয়া গেছে। নিচের তালিকা দেখুন।`
-                : 'ছবিতে কোনো শিক্ষকের সারি শনাক্ত করা যায়নি। আরও পরিষ্কার ছবি দিন।',
+                ? t(
+                    `${result.invalidRows.length}টি সারিতে ত্রুটি পাওয়া গেছে। নিচের তালিকা দেখুন।`,
+                    `${result.invalidRows.length} row(s) had errors. Check the list below.`,
+                  )
+                : t(
+                    'ছবিতে কোনো শিক্ষকের তথ্য শনাক্ত করা যায়নি। আরও পরিষ্কার ছবি দিন।',
+                    'No faculty records detected. Try clearer photos.',
+                  ),
           });
           return;
         }
 
-        if (autoSaveScannedImage) {
+        if (autoSaveScannedImage && files.length === 1 && !append) {
           await commitValidatedImportRows({
             targetKind: 'faculty',
             facultyRows: result.validRows,
@@ -1308,40 +1603,37 @@ export function AdminPanel({
         } else {
           showToast({
             type: 'info',
-            title: 'ছবি স্ক্যান সম্পন্ন',
-            description: `${result.validRows.length}টি সঠিক ও ${result.invalidRows.length}টি ত্রুটিপূর্ণ সারি পাওয়া গেছে।`,
+            title: t('শিক্ষক পোর্ট্রেট ও তথ্য স্ক্যান সম্পন্ন', 'Faculty scan complete'),
+            description: t(
+              `${result.validRows.length} জন শিক্ষকের নাম, পদবি ও ছবি তৈরি হয়েছে। অপ্রয়োজনীয় সারি বাদ দিয়ে সেভ করুন।`,
+              `Extracted ${result.validRows.length} faculty profile(s) with cropped photos. Remove unwanted rows if needed and save.`,
+            ),
           });
         }
       }
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'ছবিটি স্ক্যান করা যায়নি। অনুগ্রহ করে পরিষ্কার JPG/PNG ছবি আপলোড করুন।';
-      setPanelError(msg);
-      showToast({
-        type: 'error',
-        title: 'ছবি স্ক্যান ব্যর্থ',
-        description: msg,
-      });
     } finally {
       setScanningImage(false);
+      setScanProgress(null);
     }
   }
 
   async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const fileList = Array.from(e.target.files ?? []);
+    if (fileList.length === 0) return;
 
-    const lowerName = file.name.toLowerCase();
-    if (
-      file.type.startsWith('image/') ||
-      /\.(jpg|jpeg|png|webp)$/.test(lowerName)
-    ) {
-      await handleSheetImageFile(file);
+    const imageFiles = fileList.filter((f) => {
+      const lowerName = f.name.toLowerCase();
+      return (
+        f.type.startsWith('image/') ||
+        /\.(jpg|jpeg|png|webp)$/.test(lowerName)
+      );
+    });
+    if (imageFiles.length > 0) {
+      await handleSheetImageFiles(imageFiles, false);
       return;
     }
 
+    const file = fileList[0];
     setParsingFile(true);
     setPanelError(null);
     setSelectedFileName(file.name);
@@ -1350,6 +1642,7 @@ export function AdminPanel({
     setScannedImagePreviewUrl(null);
     setScannedSheetSummary(null);
     setRawScannedSheet(null);
+    setScannedPages([]);
     setRawBulkRows(null);
     setAutoSavedSummary(null);
 
@@ -1378,18 +1671,24 @@ export function AdminPanel({
       const invalidCount = parsed.result.invalidRows.length;
       showToast({
         type: invalidCount > 0 && validCount === 0 ? 'error' : 'info',
-        title: 'ফাইল বিশ্লেষণ সম্পন্ন',
-        description: `${validCount}টি সঠিক ও ${invalidCount}টি ত্রুটিপূর্ণ সারি পাওয়া গেছে।`,
+        title: t('ফাইল বিশ্লেষণ সম্পন্ন', 'File analysis complete'),
+        description: t(
+          `${validCount}টি সঠিক ও ${invalidCount}টি ত্রুটিপূর্ণ সারি পাওয়া গেছে।`,
+          `${validCount} valid and ${invalidCount} invalid row(s) found.`,
+        ),
       });
     } catch (err) {
       const msg =
         err instanceof Error
           ? err.message
-          : 'ফাইলটি পড়া যায়নি। অনুগ্রহ করে CSV, Excel (.xlsx), JSON বা ছবি যাচাই করুন।';
+          : t(
+              'ফাইলটি পড়া যায়নি। অনুগ্রহ করে CSV, Excel (.xlsx), JSON বা ছবি যাচাই করুন।',
+              'Could not read file. Verify CSV, Excel (.xlsx), JSON, or image format.',
+            );
       setPanelError(msg);
       showToast({
         type: 'error',
-        title: 'ফাইল প্রিভিউ ব্যর্থ',
+        title: t('ফাইল প্রিভিউ ব্যর্থ', 'File preview failed'),
         description: msg,
       });
     } finally {
@@ -1444,16 +1743,19 @@ export function AdminPanel({
         <div className="min-w-0 flex-1">
           <p className="text-xs font-medium text-slate-500">
             {isSuperAdmin
-              ? `সুপার অ্যাডমিন · ${BSPI_INSTITUTE.fullNameBn}`
-              : `ক্যাম্পাস ম্যানেজার · ${BSPI_INSTITUTE.fullNameBn}`}
+              ? `${t('সুপার অ্যাডমিন', 'Super Admin')} · ${t(BSPI_INSTITUTE.fullNameBn, BSPI_INSTITUTE.fullName)}`
+              : `${t('ক্যাম্পাস ম্যানেজার', 'Campus Manager')} · ${t(BSPI_INSTITUTE.fullNameBn, BSPI_INSTITUTE.fullName)}`}
           </p>
           <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
             {isSuperAdmin
-              ? 'ক্যাম্পাস কন্ট্রোল সেন্টার'
-              : 'ক্যাম্পাস অপারেশন প্যানেল'}
+              ? t('ক্যাম্পাস কন্ট্রোল সেন্টার', 'Campus Control Center')
+              : t('ক্যাম্পাস অপারেশন প্যানেল', 'Campus Operations Panel')}
           </h1>
           <p className="mt-1 text-sm text-slate-600 max-w-2xl">
-            শিক্ষার্থী, শিক্ষক, ছবি থেকে অটো-ইম্পোর্ট এবং অ্যাক্সেস রোল এক জায়গা থেকে সহজভাবে পরিচালনা করুন।
+            {t(
+              'শিক্ষার্থী, শিক্ষক, ছবি থেকে অটো-ইম্পোর্ট এবং অ্যাক্সেস রোল এক জায়গা থেকে সহজভাবে পরিচালনা করুন।',
+              'Manage students, faculty, multi-photo AI import, and access roles cleanly from one place.',
+            )}
           </p>
         </div>
 
@@ -1464,7 +1766,7 @@ export function AdminPanel({
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>নতুন শিক্ষার্থী</span>
+            <span>{t('নতুন শিক্ষার্থী', 'Add Student')}</span>
           </button>
           <button
             type="button"
@@ -1472,7 +1774,7 @@ export function AdminPanel({
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5 text-blue-700" />
-            <span>নতুন শিক্ষক</span>
+            <span>{t('নতুন শিক্ষক', 'Add Faculty')}</span>
           </button>
           <button
             type="button"
@@ -1480,14 +1782,14 @@ export function AdminPanel({
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Sparkles className="w-3.5 h-3.5 text-blue-700" />
-            <span>ছবি / বাল্ক ইম্পোর্ট</span>
+            <span>{t('ছবি / বাল্ক ইম্পোর্ট', 'Photo / Bulk Import')}</span>
           </button>
         </div>
       </div>
 
       {/* Unified Single-Elevation 4-Column Stat Strip */}
       <section
-        aria-label="ক্যাম্পাস সারসংক্ষেপ"
+        aria-label={t('ক্যাম্পাস সারসংক্ষেপ', 'Campus summary')}
         className="bg-white border border-slate-200 rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 overflow-hidden"
       >
         <button
@@ -1496,15 +1798,19 @@ export function AdminPanel({
           className="text-left p-4 sm:p-5 hover:bg-slate-50/80 transition-colors cursor-pointer"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-500">মোট শিক্ষার্থী</span>
+            <span className="text-xs font-medium text-slate-500">
+              {t('মোট শিক্ষার্থী', 'Total Students')}
+            </span>
             <Users className="w-4 h-4 text-blue-700 shrink-0" />
           </div>
           <p className="mt-1.5 text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">
             {campusStudents.length}
           </p>
           <p className="mt-1 text-xs text-slate-500 tabular-nums">
-            ১ম শিফট {observationStats.firstShift} · ২য় শিফট{' '}
-            {observationStats.secondShift}
+            {t(
+              `১ম শিফট ${observationStats.firstShift} · ২য় শিফট ${observationStats.secondShift}`,
+              `1st Shift ${observationStats.firstShift} · 2nd Shift ${observationStats.secondShift}`,
+            )}
           </p>
         </button>
 
@@ -1514,14 +1820,19 @@ export function AdminPanel({
           className="text-left p-4 sm:p-5 hover:bg-slate-50/80 transition-colors cursor-pointer"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-500">মোট শিক্ষক</span>
+            <span className="text-xs font-medium text-slate-500">
+              {t('মোট শিক্ষক', 'Total Faculty')}
+            </span>
             <GraduationCap className="w-4 h-4 text-blue-700 shrink-0" />
           </div>
           <p className="mt-1.5 text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">
             {campusFaculty.length}
           </p>
           <p className="mt-1 text-xs text-slate-500 tabular-nums">
-            অতিথি / উভয় শিফট {observationStats.guestFaculty} জন
+            {t(
+              `অতিথি / উভয় শিফট ${observationStats.guestFaculty} জন`,
+              `Guest / Both Shifts: ${observationStats.guestFaculty}`,
+            )}
           </p>
         </button>
 
@@ -1531,14 +1842,19 @@ export function AdminPanel({
           className="text-left p-4 sm:p-5 hover:bg-slate-50/80 transition-colors cursor-pointer"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-500">টেকনোলজি ও রুটিন</span>
+            <span className="text-xs font-medium text-slate-500">
+              {t('টেকনোলজি ও রুটিন', 'Technologies & Routines')}
+            </span>
             <CalendarDays className="w-4 h-4 text-blue-700 shrink-0" />
           </div>
           <p className="mt-1.5 text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">
-            {BSPI_DEPARTMENTS.length}টি
+            {t(`${BSPI_DEPARTMENTS.length}টি`, `${BSPI_DEPARTMENTS.length}`)}
           </p>
           <p className="mt-1 text-xs text-slate-500 tabular-nums">
-            সক্রিয় ক্লাস রুটিন {routines.length}টি
+            {t(
+              `সক্রিয় ক্লাস রুটিন ${routines.length}টি`,
+              `${routines.length} active class routines`,
+            )}
           </p>
         </button>
 
@@ -1548,14 +1864,19 @@ export function AdminPanel({
           className="text-left p-4 sm:p-5 hover:bg-slate-50/80 transition-colors cursor-pointer"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-500">সক্রিয় নোটিশ</span>
+            <span className="text-xs font-medium text-slate-500">
+              {t('সক্রিয় নোটিশ', 'Active Notices')}
+            </span>
             <Megaphone className="w-4 h-4 text-blue-700 shrink-0" />
           </div>
           <p className="mt-1.5 text-2xl sm:text-3xl font-bold text-slate-900 tabular-nums">
             {notices.length}
           </p>
           <p className="mt-1 text-xs text-slate-500 tabular-nums">
-            {observationStats.urgentNotices}টি জরুরি নোটিশ
+            {t(
+              `${observationStats.urgentNotices}টি জরুরি নোটিশ`,
+              `${observationStats.urgentNotices} urgent notices`,
+            )}
           </p>
         </button>
       </section>
@@ -1567,10 +1888,16 @@ export function AdminPanel({
             <UserCheck className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
             <div>
               <p className="text-xs sm:text-sm font-bold text-slate-900 tabular-nums">
-                {pendingFacultyApprovals.length} জন নতুন শিক্ষক অনুমোদনের অপেক্ষায় আছেন
+                {t(
+                  `${pendingFacultyApprovals.length} জন নতুন শিক্ষক অনুমোদনের অপেক্ষায় আছেন`,
+                  `${pendingFacultyApprovals.length} new teacher registration(s) awaiting approval`,
+                )}
               </p>
               <p className="text-xs text-slate-600 mt-0.5">
-                বায়োডাটা যাচাই করে শিক্ষক রোল অনুমোদন করলে তাদের প্যানেল সক্রিয় হবে।
+                {t(
+                  'বায়োডাটা যাচাই করে শিক্ষক রোল অনুমোদন করলে তাদের প্যানেল সক্রিয় হবে।',
+                  'Verify their bio-data and approve the Teacher role to activate their Teacher Panel.',
+                )}
               </p>
             </div>
           </div>
@@ -1579,7 +1906,7 @@ export function AdminPanel({
             onClick={() => setSubTab('roles')}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <span>অনুমোদন প্যানেল খুলুন</span>
+            <span>{t('অনুমোদন প্যানেল খুলুন', 'Open Approvals')}</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -1587,20 +1914,20 @@ export function AdminPanel({
 
       {/* Clean Tab Navigation Bar */}
       <nav
-        aria-label="অ্যাডমিন সেকশন"
+        aria-label={t('অ্যাডমিন সেকশন', 'Admin sections')}
         className="flex items-center gap-1 border-b border-slate-200 overflow-x-auto"
       >
         {(
           [
-            { id: 'overview', label: 'ওভারভিউ', icon: Building2 },
+            { id: 'overview', label: t('ওভারভিউ', 'Overview'), icon: Building2 },
             {
               id: 'students',
-              label: `শিক্ষার্থী (${campusStudents.length})`,
+              label: t(`শিক্ষার্থী (${campusStudents.length})`, `Students (${campusStudents.length})`),
               icon: Users,
             },
             {
               id: 'faculty',
-              label: `শিক্ষক (${campusFaculty.length})`,
+              label: t(`শিক্ষক (${campusFaculty.length})`, `Faculty (${campusFaculty.length})`),
               icon: GraduationCap,
             },
             ...(isSuperAdmin
@@ -1609,15 +1936,20 @@ export function AdminPanel({
                     id: 'roles' as const,
                     label:
                       pendingFacultyApprovals.length > 0 || pendingInvites.length > 0
-                        ? `ইউজার ও রোল (${
-                            pendingFacultyApprovals.length + pendingInvites.length
-                          })`
-                        : 'ইউজার ও রোল',
+                        ? t(
+                            `ইউজার ও রোল (${pendingFacultyApprovals.length + pendingInvites.length})`,
+                            `Users & Roles (${pendingFacultyApprovals.length + pendingInvites.length})`,
+                          )
+                        : t('ইউজার ও রোল', 'Users & Roles'),
                     icon: UserCog,
                   },
                 ]
               : []),
-            { id: 'import', label: 'ছবি ও বাল্ক ইম্পোর্ট', icon: Upload },
+            {
+              id: 'import',
+              label: t('ছবি ও বাল্ক ইম্পোর্ট', 'Photo & Bulk Import'),
+              icon: Upload,
+            },
           ] as const
         ).map((tab) => {
           const Icon = tab.icon;
@@ -1655,10 +1987,13 @@ export function AdminPanel({
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
               <div>
                 <h2 className="text-sm sm:text-base font-bold text-slate-900">
-                  ৬টি টেকনোলজি অনুযায়ী জনবল
+                  {t('৬টি টেকনোলজি অনুযায়ী জনবল', 'Headcount across 6 Technologies')}
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  সংখ্যায় ক্লিক করলে ওই টেকনোলজির তালিকা খুলবে
+                  {t(
+                    'সংখ্যায় ক্লিক করলে ওই টেকনোলজির তালিকা খুলবে',
+                    'Click any count to jump directly to that technology',
+                  )}
                 </p>
               </div>
               <button
@@ -1666,7 +2001,7 @@ export function AdminPanel({
                 onClick={() => setSubTab('import')}
                 className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <span>ইম্পোর্ট সেন্টার</span>
+                <span>{t('ইম্পোর্ট সেন্টার', 'Import Studio')}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -1674,10 +2009,10 @@ export function AdminPanel({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <th className="py-2.5 px-4">টেকনোলজি</th>
-                    <th className="py-2.5 px-4 text-right">শিক্ষার্থী</th>
-                    <th className="py-2.5 px-4 text-right">শিক্ষক</th>
-                    <th className="py-2.5 px-4 text-right">রুটিন</th>
+                    <th className="py-2.5 px-4">{t('টেকনোলজি', 'Technology')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('শিক্ষার্থী', 'Students')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('শিক্ষক', 'Faculty')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('রুটিন', 'Routines')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 text-xs sm:text-sm tabular-nums">
@@ -1690,7 +2025,7 @@ export function AdminPanel({
                     return (
                       <tr key={dept} className="hover:bg-slate-50/70">
                         <td className="py-2.5 px-4 font-medium text-slate-900">
-                          {dept}
+                          {localizeDepartment(dept, lang)}
                         </td>
                         <td className="py-2.5 px-4 text-right">
                           <button
@@ -1704,7 +2039,7 @@ export function AdminPanel({
                             }}
                             className="font-semibold text-blue-700 hover:underline cursor-pointer"
                           >
-                            {row.students} জন
+                            {t(`${row.students} জন`, `${row.students}`)}
                           </button>
                         </td>
                         <td className="py-2.5 px-4 text-right">
@@ -1717,11 +2052,11 @@ export function AdminPanel({
                             }}
                             className="font-semibold text-slate-700 hover:text-blue-700 hover:underline cursor-pointer"
                           >
-                            {row.faculty} জন
+                            {t(`${row.faculty} জন`, `${row.faculty}`)}
                           </button>
                         </td>
                         <td className="py-2.5 px-4 text-right text-slate-600">
-                          {row.routines}টি
+                          {t(`${row.routines}টি`, `${row.routines}`)}
                         </td>
                       </tr>
                     );
@@ -1736,10 +2071,10 @@ export function AdminPanel({
             <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-slate-900">
-                  সেমিস্টারভিত্তিক শিক্ষার্থী
+                  {t('সেমিস্টারভিত্তিক শিক্ষার্থী', 'Students by Semester')}
                 </h2>
                 <span className="text-xs text-slate-500 tabular-nums">
-                  ১ম – ৮ম
+                  {t('১ম – ৮ম', '1st – 8th')}
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-2 text-xs tabular-nums">
@@ -1757,7 +2092,7 @@ export function AdminPanel({
                     className="px-3 py-2 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-blue-50/50 flex items-center justify-between transition-colors cursor-pointer"
                   >
                     <span className="text-slate-700 font-medium">
-                      {SEMESTER_BN[sem]}
+                      {localizeSemester(sem, lang)}
                     </span>
                     <span className="font-mono font-bold text-slate-900">
                       {observationStats.semesterCounts.get(sem) ?? 0}
@@ -1770,7 +2105,7 @@ export function AdminPanel({
             <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-slate-900">
-                  দ্রুত মডিউল নেভিগেশন
+                  {t('দ্রুত মডিউল নেভিগেশন', 'Quick Navigation')}
                 </h2>
                 {isSuperAdmin && (
                   <button
@@ -1778,7 +2113,7 @@ export function AdminPanel({
                     onClick={() => setSubTab('roles')}
                     className="text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
                   >
-                    রোল সেটিংস
+                    {t('রোল সেটিংস', 'Role Settings')}
                   </button>
                 )}
               </div>
@@ -1789,7 +2124,7 @@ export function AdminPanel({
                   className="p-3 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-slate-50 flex items-center gap-2 text-slate-800 cursor-pointer"
                 >
                   <Megaphone className="w-3.5 h-3.5 text-blue-700 shrink-0" />
-                  <span>নোটিশ বোর্ড</span>
+                  <span>{t('নোটিশ বোর্ড', 'Notice Board')}</span>
                 </button>
                 <button
                   type="button"
@@ -1797,7 +2132,7 @@ export function AdminPanel({
                   className="p-3 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-slate-50 flex items-center gap-2 text-slate-800 cursor-pointer"
                 >
                   <CalendarDays className="w-3.5 h-3.5 text-blue-700 shrink-0" />
-                  <span>ক্লাস রুটিন</span>
+                  <span>{t('ক্লাস রুটিন', 'Class Routines')}</span>
                 </button>
                 <button
                   type="button"
@@ -1805,7 +2140,7 @@ export function AdminPanel({
                   className="p-3 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-slate-50 flex items-center gap-2 text-slate-800 cursor-pointer"
                 >
                   <Users className="w-3.5 h-3.5 text-blue-700 shrink-0" />
-                  <span>শিক্ষার্থী ডিরেক্টরি</span>
+                  <span>{t('শিক্ষার্থী ডিরেক্টরি', 'Student Directory')}</span>
                 </button>
                 <button
                   type="button"
@@ -1813,7 +2148,7 @@ export function AdminPanel({
                   className="p-3 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-slate-50 flex items-center gap-2 text-slate-800 cursor-pointer"
                 >
                   <PackageSearch className="w-3.5 h-3.5 text-blue-700 shrink-0" />
-                  <span>হারানো ও পাওয়া</span>
+                  <span>{t('হারানো ও পাওয়া', 'Lost & Found')}</span>
                 </button>
               </div>
             </section>
@@ -1828,11 +2163,14 @@ export function AdminPanel({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold text-slate-900 tabular-nums">
-                  শিক্ষার্থী তালিকা ({filteredStudentRecords.length} /{' '}
+                  {t('শিক্ষার্থী তালিকা', 'Student Directory')} ({filteredStudentRecords.length} /{' '}
                   {campusStudents.length})
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  রোল, টেকনোলজি, শিফট, সেমিস্টার বা সেকশন অনুযায়ী খুঁজুন এবং সরাসরি এডিট করুন।
+                  {t(
+                    'রোল, টেকনোলজি, শিফট, সেমিস্টার বা সেকশন অনুযায়ী খুঁজুন এবং সরাসরি এডিট করুন।',
+                    'Search by roll, technology, shift, semester, or section and edit records directly.',
+                  )}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1842,7 +2180,7 @@ export function AdminPanel({
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-blue-700" />
-                  <span>ছবি/বাল্ক ইম্পোর্ট</span>
+                  <span>{t('ছবি/বাল্ক ইম্পোর্ট', 'Photo/Bulk Import')}</span>
                 </button>
                 <button
                   type="button"
@@ -1850,7 +2188,7 @@ export function AdminPanel({
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 whitespace-nowrap cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>+ নতুন শিক্ষার্থী</span>
+                  <span>{t('+ নতুন শিক্ষার্থী', '+ Add Student')}</span>
                 </button>
               </div>
             </div>
@@ -1862,60 +2200,63 @@ export function AdminPanel({
                   type="text"
                   value={studentSearch}
                   onChange={(e) => setStudentSearch(e.target.value)}
-                  placeholder="নাম, বোর্ড রোল, রেজি. বা সেশন..."
+                  placeholder={t(
+                    'নাম, বোর্ড রোল, রেজি. বা সেশন...',
+                    'Name, board roll, reg., or session...',
+                  )}
                   className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                 />
               </div>
 
               <select
-                aria-label="টেকনোলজি ফিল্টার"
+                aria-label={t('টেকনোলজি ফিল্টার', 'Filter by technology')}
                 value={studentDeptFilter}
                 onChange={(e) => setStudentDeptFilter(e.target.value)}
                 className="lg:col-span-3 px-3 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white"
               >
-                <option value="All">সব টেকনোলজি (৬টি)</option>
+                <option value="All">{t('সব টেকনোলজি (৬টি)', 'All Technologies (6)')}</option>
                 {BSPI_DEPARTMENTS.map((d) => (
                   <option key={d} value={d}>
-                    {d}
+                    {localizeDepartment(d, lang)}
                   </option>
                 ))}
               </select>
 
               <select
-                aria-label="শিফট ফিল্টার"
+                aria-label={t('শিফট ফিল্টার', 'Filter by shift')}
                 value={studentShiftFilter}
                 onChange={(e) => setStudentShiftFilter(e.target.value)}
                 className="lg:col-span-2 px-3 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white"
               >
-                <option value="All">সব শিফট</option>
+                <option value="All">{t('সব শিফট', 'All Shifts')}</option>
                 {SHIFTS.map((s) => (
                   <option key={s} value={s}>
-                    {SHIFT_BN[s] ?? s}
+                    {localizeShift(s, lang)}
                   </option>
                 ))}
               </select>
 
               <select
-                aria-label="সেমিস্টার ফিল্টার"
+                aria-label={t('সেমিস্টার ফিল্টার', 'Filter by semester')}
                 value={studentSemesterFilter}
                 onChange={(e) => setStudentSemesterFilter(e.target.value)}
                 className="lg:col-span-2 px-3 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white"
               >
-                <option value="All">সব সেমিস্টার</option>
+                <option value="All">{t('সব সেমিস্টার', 'All Semesters')}</option>
                 {SEMESTERS.map((sem) => (
                   <option key={sem} value={sem}>
-                    {SEMESTER_BN[sem]}
+                    {localizeSemester(sem, lang)}
                   </option>
                 ))}
               </select>
 
               <select
-                aria-label="সেকশন ফিল্টার"
+                aria-label={t('সেকশন ফিল্টার', 'Filter by section')}
                 value={studentSectionFilter}
                 onChange={(e) => setStudentSectionFilter(e.target.value)}
                 className="lg:col-span-1 px-2.5 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white"
               >
-                <option value="All">সেকশন</option>
+                <option value="All">{t('সেকশন', 'Section')}</option>
                 {studentSectionOptions.map((sec) => (
                   <option key={sec} value={sec}>
                     {sec}
@@ -1938,7 +2279,7 @@ export function AdminPanel({
                   className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
                 >
                   <RotateCcw className="w-3 h-3" />
-                  <span>ফিল্টার রিসেট করুন</span>
+                  <span>{t('ফিল্টার রিসেট করুন', 'Reset filters')}</span>
                 </button>
               </div>
             )}
@@ -1948,10 +2289,13 @@ export function AdminPanel({
             <div className="p-12 text-center space-y-2.5">
               <Users className="w-8 h-8 text-slate-300 mx-auto" />
               <p className="text-sm font-semibold text-slate-800">
-                কোনো শিক্ষার্থীর তথ্য পাওয়া যায়নি
+                {t('কোনো শিক্ষার্থীর তথ্য পাওয়া যায়নি', 'No students found')}
               </p>
               <p className="text-xs text-slate-500">
-                অন্য টেকনোলজি, শিফট বা সেমিস্টার বেছে দেখুন অথবা নতুন শিক্ষার্থী যুক্ত করুন।
+                {t(
+                  'অন্য টেকনোলজি, শিফট বা সেমিস্টার বেছে দেখুন অথবা নতুন শিক্ষার্থী যুক্ত করুন।',
+                  'Try another technology, shift, or semester, or add a new student.',
+                )}
               </p>
               <button
                 type="button"
@@ -1959,7 +2303,7 @@ export function AdminPanel({
                 className="mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>নতুন শিক্ষার্থী যুক্ত করুন</span>
+                <span>{t('নতুন শিক্ষার্থী যুক্ত করুন', 'Add New Student')}</span>
               </button>
             </div>
           ) : (
@@ -1967,12 +2311,12 @@ export function AdminPanel({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <th className="py-2.5 px-4">রোল</th>
-                    <th className="py-2.5 px-4">শিক্ষার্থীর নাম</th>
-                    <th className="py-2.5 px-4">টেকনোলজি</th>
-                    <th className="py-2.5 px-4">শিফট ও সেমিস্টার</th>
-                    <th className="py-2.5 px-4">সেকশন · সেশন</th>
-                    <th className="py-2.5 px-4 text-right">অ্যাকশন</th>
+                    <th className="py-2.5 px-4">{t('রোল', 'Roll')}</th>
+                    <th className="py-2.5 px-4">{t('শিক্ষার্থীর নাম', 'Student Name')}</th>
+                    <th className="py-2.5 px-4">{t('টেকনোলজি', 'Technology')}</th>
+                    <th className="py-2.5 px-4">{t('শিফট ও সেমিস্টার', 'Shift & Semester')}</th>
+                    <th className="py-2.5 px-4">{t('সেকশন · সেশন', 'Section · Session')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('অ্যাকশন', 'Actions')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 text-xs">
@@ -1980,8 +2324,11 @@ export function AdminPanel({
                     const delKey = `student:${s.id}`;
                     const confirming = confirmDeleteKey === delKey;
                     const batchSession = [
-                      s.section ? `সেকশন ${s.section}` : '',
-                      s.session || s.batch || '',
+                      s.section
+                        ? t(`সেকশন: ${s.section}`, `Sec: ${s.section}`)
+                        : t('সেকশন: নির্ধারিত নয়', 'Sec: N/A'),
+                      s.batch ? t(`ব্যাচ: ${s.batch}`, `Batch: ${s.batch}`) : '',
+                      s.session ? t(`সেশন: ${s.session}`, `Session: ${s.session}`) : '',
                     ]
                       .filter(Boolean)
                       .join(' · ');
@@ -2003,11 +2350,11 @@ export function AdminPanel({
                           </div>
                         </td>
                         <td className="py-2.5 px-4 text-slate-700">
-                          {s.department}
+                          {localizeDepartment(s.department, lang)}
                         </td>
                         <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap tabular-nums">
-                          {SHIFT_BN[s.shift] ?? s.shift} ·{' '}
-                          {SEMESTER_BN[s.semester] ?? s.semester}
+                          {localizeShift(s.shift, lang)} ·{' '}
+                          {localizeSemester(s.semester, lang)}
                         </td>
                         <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap tabular-nums">
                           {batchSession || '—'}
@@ -2024,8 +2371,8 @@ export function AdminPanel({
                                   })
                                 }
                                 className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:text-blue-700 hover:border-blue-200 cursor-pointer"
-                                aria-label="বায়োডাটা দেখুন"
-                                title="বায়োডাটা দেখুন"
+                                aria-label={t('বায়োডাটা দেখুন', 'View bio-data')}
+                                title={t('বায়োডাটা দেখুন', 'View bio-data')}
                               >
                                 <Eye className="w-3.5 h-3.5" />
                               </button>
@@ -2037,11 +2384,11 @@ export function AdminPanel({
                                 setStudentEditorOpen(true);
                               }}
                               className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 text-slate-700 font-semibold hover:text-blue-700 hover:border-blue-200 hover:bg-blue-50/60 cursor-pointer"
-                              aria-label="সম্পাদনা"
-                              title="তথ্য এডিট করুন"
+                              aria-label={t('সম্পাদনা', 'Edit')}
+                              title={t('তথ্য এডিট করুন', 'Edit record')}
                             >
                               <Pencil className="w-3 h-3" />
-                              <span>এডিট</span>
+                              <span>{t('এডিট', 'Edit')}</span>
                             </button>
                             {confirming ? (
                               <div className="inline-flex items-center gap-1">
@@ -2057,13 +2404,13 @@ export function AdminPanel({
                                   }
                                   className="px-2 py-1 rounded-md bg-red-600 text-white text-[11px] font-semibold hover:bg-red-700 cursor-pointer disabled:opacity-50"
                                 >
-                                  নিশ্চিত?
+                                  {t('নিশ্চিত?', 'Confirm?')}
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteKey(null)}
                                   className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
-                                  aria-label="বাতিল"
+                                  aria-label={t('বাতিল', 'Cancel')}
                                 >
                                   <X className="w-3 h-3" />
                                 </button>
@@ -2074,8 +2421,8 @@ export function AdminPanel({
                                 onClick={() => setConfirmDeleteKey(delKey)}
                                 disabled={deletingRecordId === s.id}
                                 className="p-1.5 rounded-md border border-slate-200 text-slate-500 hover:text-red-700 hover:border-red-200 cursor-pointer disabled:opacity-50"
-                                aria-label="মুছুন"
-                                title="ডিলিট করুন"
+                                aria-label={t('মুছুন', 'Delete')}
+                                title={t('ডিলিট করুন', 'Delete record')}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -2099,21 +2446,37 @@ export function AdminPanel({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold text-slate-900 tabular-nums">
-                  শিক্ষক ও অতিথি শিক্ষক ({filteredFacultyRecords.length} /{' '}
+                  {t('শিক্ষক ও অতিথি শিক্ষক', 'Faculty & Guest Teachers')} ({filteredFacultyRecords.length} /{' '}
                   {campusFaculty.length})
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  নতুন শিক্ষক যোগ করুন, ডিপার্টমেন্ট বা শিফট পরিবর্তন করুন এবং বায়োডাটা আপডেট রাখুন।
+                  {t(
+                    'নতুন শিক্ষক যোগ করুন, ডিপার্টমেন্ট বা শিফট পরিবর্তন করুন এবং বায়োডাটা আপডেট রাখুন।',
+                    'Add faculty members, adjust technology or shift, and keep bio-data updated.',
+                  )}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={openNewFacultyModal}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>+ নতুন শিক্ষক যোগ করুন</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImportKind('faculty');
+                    setSubTab('import');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-blue-700" />
+                  <span>{t('ছবি থেকে ইম্পোর্ট', 'Scan Faculty Photos')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={openNewFacultyModal}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{t('+ নতুন শিক্ষক যোগ করুন', '+ Add Faculty')}</span>
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5">
@@ -2123,35 +2486,38 @@ export function AdminPanel({
                   type="text"
                   value={facultySearch}
                   onChange={(e) => setFacultySearch(e.target.value)}
-                  placeholder="শিক্ষকের নাম, পদবি, বিষয় বা ফোন..."
+                  placeholder={t(
+                    'শিক্ষকের নাম, পদবি, বিষয় বা ফোন...',
+                    'Name, designation, subject, or phone...',
+                  )}
                   className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
                 />
               </div>
 
               <select
-                aria-label="শিক্ষকের টেকনোলজি ফিল্টার"
+                aria-label={t('শিক্ষকের টেকনোলজি ফিল্টার', 'Filter faculty by technology')}
                 value={facultyDeptFilter}
                 onChange={(e) => setFacultyDeptFilter(e.target.value)}
                 className="lg:col-span-4 px-3 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white"
               >
-                <option value="All">সব টেকনোলজি (৬টি)</option>
+                <option value="All">{t('সব টেকনোলজি (৬টি)', 'All Technologies (6)')}</option>
                 {BSPI_DEPARTMENTS.map((d) => (
                   <option key={d} value={d}>
-                    {d}
+                    {localizeDepartment(d, lang)}
                   </option>
                 ))}
               </select>
 
               <select
-                aria-label="শিক্ষকের শিফট ফিল্টার"
+                aria-label={t('শিক্ষকের শিফট ফিল্টার', 'Filter faculty by shift')}
                 value={facultyShiftFilter}
                 onChange={(e) => setFacultyShiftFilter(e.target.value)}
                 className="lg:col-span-3 px-3 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white"
               >
-                <option value="All">সব শিফট</option>
+                <option value="All">{t('সব শিফট', 'All Shifts')}</option>
                 {FACULTY_SHIFTS.map((s) => (
                   <option key={s} value={s}>
-                    {SHIFT_BN[s] ?? s}
+                    {localizeShift(s, lang)}
                   </option>
                 ))}
               </select>
@@ -2169,7 +2535,7 @@ export function AdminPanel({
                   className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
                 >
                   <RotateCcw className="w-3 h-3" />
-                  <span>ফিল্টার রিসেট করুন</span>
+                  <span>{t('ফিল্টার রিসেট করুন', 'Reset filters')}</span>
                 </button>
               </div>
             )}
@@ -2179,10 +2545,13 @@ export function AdminPanel({
             <div className="p-12 text-center space-y-2.5">
               <GraduationCap className="w-8 h-8 text-slate-300 mx-auto" />
               <p className="text-sm font-semibold text-slate-800">
-                কোনো শিক্ষকের তথ্য পাওয়া যায়নি
+                {t('কোনো শিক্ষকের তথ্য পাওয়া যায়নি', 'No faculty records found')}
               </p>
               <p className="text-xs text-slate-500">
-                ফিল্টার পরিবর্তন করে দেখুন অথবা নতুন শিক্ষক যুক্ত করুন।
+                {t(
+                  'ফিল্টার পরিবর্তন করে দেখুন অথবা নতুন শিক্ষক যুক্ত করুন।',
+                  'Try adjusting filters or add a new faculty member.',
+                )}
               </p>
               <button
                 type="button"
@@ -2190,7 +2559,7 @@ export function AdminPanel({
                 className="mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>নতুন শিক্ষক যোগ করুন</span>
+                <span>{t('নতুন শিক্ষক যোগ করুন', 'Add Faculty')}</span>
               </button>
             </div>
           ) : (
@@ -2198,11 +2567,11 @@ export function AdminPanel({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <th className="py-2.5 px-4">শিক্ষক ও পদবি</th>
-                    <th className="py-2.5 px-4">টেকনোলজি</th>
-                    <th className="py-2.5 px-4">শিফট</th>
-                    <th className="py-2.5 px-4">যোগাযোগ</th>
-                    <th className="py-2.5 px-4 text-right">অ্যাকশন</th>
+                    <th className="py-2.5 px-4">{t('শিক্ষক ও পদবি', 'Faculty & Designation')}</th>
+                    <th className="py-2.5 px-4">{t('টেকনোলজি', 'Technology')}</th>
+                    <th className="py-2.5 px-4">{t('শিফট', 'Shift')}</th>
+                    <th className="py-2.5 px-4">{t('যোগাযোগ', 'Contact')}</th>
+                    <th className="py-2.5 px-4 text-right">{t('অ্যাকশন', 'Actions')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 text-xs">
@@ -2224,19 +2593,19 @@ export function AdminPanel({
                               </p>
                               <p className="text-slate-500 truncate">
                                 {f.designation}
-                                {f.is_guest_teacher ? ' · অতিথি' : ''}
+                                {f.is_guest_teacher ? t(' · অতিথি', ' · Guest') : ''}
                                 {f.verification_status === 'pending'
-                                  ? ' · অনুমোদন অপেক্ষমাণ'
+                                  ? t(' · অনুমোদন অপেক্ষমাণ', ' · Pending Approval')
                                   : ''}
                               </p>
                             </div>
                           </div>
                         </td>
                         <td className="py-2.5 px-4 text-slate-700">
-                          {f.department}
+                          {localizeDepartment(f.department, lang)}
                         </td>
                         <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">
-                          {SHIFT_BN[f.shift] ?? f.shift}
+                          {localizeShift(f.shift, lang)}
                         </td>
                         <td className="py-2.5 px-4 font-mono text-slate-600 tabular-nums">
                           {f.contact_phone || f.contact_email || '—'}
@@ -2249,10 +2618,10 @@ export function AdminPanel({
                                 disabled={updatingRoleFor === f.id}
                                 onClick={() => void handleApprovePendingTeacher(f)}
                                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-700 text-white text-[11px] font-semibold hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
-                                title="শিক্ষক হিসেবে অনুমোদন করুন"
+                                title={t('শিক্ষক হিসেবে অনুমোদন করুন', 'Approve as teacher')}
                               >
                                 <UserCheck className="w-3 h-3" />
-                                <span>অনুমোদন</span>
+                                <span>{t('অনুমোদন', 'Approve')}</span>
                               </button>
                             )}
                             {onSelectBioTarget && (
@@ -2265,8 +2634,8 @@ export function AdminPanel({
                                   })
                                 }
                                 className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:text-blue-700 hover:border-blue-200 cursor-pointer"
-                                aria-label="বায়োডাটা দেখুন"
-                                title="বায়োডাটা দেখুন"
+                                aria-label={t('বায়োডাটা দেখুন', 'View bio-data')}
+                                title={t('বায়োডাটা দেখুন', 'View bio-data')}
                               >
                                 <Eye className="w-3.5 h-3.5" />
                               </button>
@@ -2278,11 +2647,11 @@ export function AdminPanel({
                                 setFacultyEditorOpen(true);
                               }}
                               className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 text-slate-700 font-semibold hover:text-blue-700 hover:border-blue-200 hover:bg-blue-50/60 cursor-pointer"
-                              aria-label="সম্পাদনা"
-                              title="তথ্য এডিট করুন"
+                              aria-label={t('সম্পাদনা', 'Edit')}
+                              title={t('তথ্য এডিট করুন', 'Edit record')}
                             >
                               <Pencil className="w-3 h-3" />
-                              <span>এডিট</span>
+                              <span>{t('এডিট', 'Edit')}</span>
                             </button>
                             {confirming ? (
                               <div className="inline-flex items-center gap-1">
@@ -2298,13 +2667,13 @@ export function AdminPanel({
                                   }
                                   className="px-2 py-1 rounded-md bg-red-600 text-white text-[11px] font-semibold hover:bg-red-700 cursor-pointer disabled:opacity-50"
                                 >
-                                  নিশ্চিত?
+                                  {t('নিশ্চিত?', 'Confirm?')}
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteKey(null)}
                                   className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
-                                  aria-label="বাতিল"
+                                  aria-label={t('বাতিল', 'Cancel')}
                                 >
                                   <X className="w-3 h-3" />
                                 </button>
@@ -2315,8 +2684,8 @@ export function AdminPanel({
                                 onClick={() => setConfirmDeleteKey(delKey)}
                                 disabled={deletingRecordId === f.id}
                                 className="p-1.5 rounded-md border border-slate-200 text-slate-500 hover:text-red-700 hover:border-red-200 cursor-pointer disabled:opacity-50"
-                                aria-label="মুছুন"
-                                title="ডিলিট করুন"
+                                aria-label={t('মুছুন', 'Delete')}
+                                title={t('ডিলিট করুন', 'Delete record')}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -2343,11 +2712,17 @@ export function AdminPanel({
                 <h2 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
                   <UserCheck className="w-4 h-4 text-blue-700 shrink-0" />
                   <span className="tabular-nums">
-                    নতুন শিক্ষক নিবন্ধন অনুমোদন ({pendingFacultyApprovals.length})
+                    {t(
+                      `নতুন শিক্ষক নিবন্ধন অনুমোদন (${pendingFacultyApprovals.length})`,
+                      `Pending Teacher Approvals (${pendingFacultyApprovals.length})`,
+                    )}
                   </span>
                 </h2>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  অনুমোদন করলে তাদের শিক্ষক প্যানেল চালু হবে।
+                  {t(
+                    'অনুমোদন করলে তাদের শিক্ষক প্যানেল চালু হবে।',
+                    'Approving unlocks their Teacher Workspace access.',
+                  )}
                 </p>
               </div>
               <div className="divide-y divide-slate-200">
@@ -2368,8 +2743,11 @@ export function AdminPanel({
                         </p>
                         <p className="text-xs text-slate-600 truncate">
                           {f.designation}
-                          {f.is_guest_teacher ? ' (অতিথি শিক্ষক)' : ''} ·{' '}
-                          {f.department} · {SHIFT_BN[f.shift] ?? f.shift}
+                          {f.is_guest_teacher
+                            ? t(' (অতিথি শিক্ষক)', ' (Guest Teacher)')
+                            : ''}{' '}
+                          · {localizeDepartment(f.department, lang)} ·{' '}
+                          {localizeShift(f.shift, lang)}
                         </p>
                         {(f.contact_email || f.contact_phone) && (
                           <p className="text-xs font-mono text-slate-500 truncate mt-0.5">
@@ -2389,7 +2767,7 @@ export function AdminPanel({
                           className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                         >
                           <Eye className="w-3.5 h-3.5" />
-                          <span>বায়োডাটা</span>
+                          <span>{t('বায়োডাটা', 'Bio-Data')}</span>
                         </button>
                       )}
                       <button
@@ -2399,8 +2777,8 @@ export function AdminPanel({
                         className="px-3.5 py-1.5 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
                       >
                         {updatingRoleFor === f.id
-                          ? 'অনুমোদন হচ্ছে...'
-                          : 'শিক্ষক অনুমোদন করুন'}
+                          ? t('অনুমোদন হচ্ছে...', 'Approving...')
+                          : t('শিক্ষক অনুমোদন করুন', 'Approve Teacher')}
                       </button>
                     </div>
                   </div>
@@ -2417,17 +2795,25 @@ export function AdminPanel({
             <div>
               <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0" />
-                <span>ইমেইল দিয়ে নতুন রোল বা অ্যাক্সেস প্রদান</span>
+                <span>
+                  {t(
+                    'ইমেইল দিয়ে নতুন রোল বা অ্যাক্সেস প্রদান',
+                    'Assign Role or Access by Email',
+                  )}
+                </span>
               </h2>
               <p className="text-xs text-slate-600 mt-1">
-                নিবন্ধিত ইউজার অথবা ভবিষ্যতে সাইন-আপ করবেন এমন ব্যক্তির ইমেইলে রোল নির্ধারণ করুন।
+                {t(
+                  'নিবন্ধিত ইউজার অথবা ভবিষ্যতে সাইন-আপ করবেন এমন ব্যক্তির ইমেইলে রোল নির্ধারণ করুন।',
+                  'Assign a role to an existing user or pre-authorize an email before they sign up.',
+                )}
               </p>
             </div>
 
             <div className="grid sm:grid-cols-12 gap-3 items-end">
               <div className="sm:col-span-5">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  ইমেইল অথবা Firebase UID
+                  {t('ইমেইল অথবা Firebase UID', 'Email or Firebase UID')}
                 </label>
                 <input
                   type="text"
@@ -2440,26 +2826,26 @@ export function AdminPanel({
               </div>
               <div className="sm:col-span-3">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  নির্ধারিত রোল
+                  {t('নির্ধারিত রোল', 'Assigned Role')}
                 </label>
                 <select
-                  aria-label="নির্ধারিত রোল"
+                  aria-label={t('নির্ধারিত রোল', 'Assigned Role')}
                   value={roleTargetValue}
                   onChange={(e) => setRoleTargetValue(e.target.value as UserRole)}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
                 >
-                  <option value="manager">ক্যাম্পাস ম্যানেজার (Manager)</option>
-                  <option value="teacher">শিক্ষক (Teacher)</option>
-                  <option value="admin">সুপার অ্যাডমিন (Admin)</option>
-                  <option value="student">শিক্ষার্থী (Student)</option>
+                  <option value="manager">{localizeRole('manager', lang)}</option>
+                  <option value="teacher">{localizeRole('teacher', lang)}</option>
+                  <option value="admin">{localizeRole('admin', lang)}</option>
+                  <option value="student">{localizeRole('student', lang)}</option>
                 </select>
               </div>
               <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  টেকনোলজি
+                  {t('টেকনোলজি', 'Technology')}
                 </label>
                 <select
-                  aria-label="ডিপার্টমেন্ট"
+                  aria-label={t('ডিপার্টমেন্ট', 'Department')}
                   value={roleDeptValue}
                   onChange={(e) =>
                     setRoleDeptValue(e.target.value as BspiDepartmentName)
@@ -2468,7 +2854,7 @@ export function AdminPanel({
                 >
                   {BSPI_DEPARTMENTS.map((d) => (
                     <option key={d} value={d}>
-                      {d}
+                      {localizeDepartment(d, lang)}
                     </option>
                   ))}
                 </select>
@@ -2479,7 +2865,9 @@ export function AdminPanel({
                   disabled={updatingRoleFor !== null}
                   className="w-full px-4 py-2 rounded-lg bg-blue-700 text-white text-xs sm:text-sm font-semibold hover:bg-blue-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
                 >
-                  {updatingRoleFor ? 'প্রসেস হচ্ছে...' : 'অ্যাক্সেস দিন'}
+                  {updatingRoleFor
+                    ? t('প্রসেস হচ্ছে...', 'Processing...')
+                    : t('অ্যাক্সেস দিন', 'Grant Access')}
                 </button>
               </div>
             </div>
@@ -2492,10 +2880,16 @@ export function AdminPanel({
                 <Clock className="w-4 h-4 text-amber-700 shrink-0" />
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 tabular-nums">
-                    অপেক্ষমাণ রোল আমন্ত্রণ ({pendingInvites.length})
+                    {t(
+                      `অপেক্ষমাণ রোল আমন্ত্রণ (${pendingInvites.length})`,
+                      `Pending Role Invites (${pendingInvites.length})`,
+                    )}
                   </h3>
                   <p className="text-xs text-slate-600">
-                    প্রথম ভেরিফায়েড সাইন-ইনের সাথে সাথেই এই রোল স্বয়ংক্রিয়ভাবে সক্রিয় হবে।
+                    {t(
+                      'প্রথম ভেরিফায়েড সাইন-ইনের সাথে সাথেই এই রোল স্বয়ংক্রিয়ভাবে সক্রিয় হবে।',
+                      'Automatically activated on their first verified sign-in.',
+                    )}
                   </p>
                 </div>
               </div>
@@ -2510,11 +2904,11 @@ export function AdminPanel({
                         {invite.email}
                       </p>
                       <p className="text-slate-600 mt-0.5">
-                        নির্ধারিত রোল:{' '}
+                        {t('নির্ধারিত রোল:', 'Role:')}{' '}
                         <span className="font-semibold text-blue-800">
-                          {ROLE_BN[invite.role]}
+                          {localizeRole(invite.role, lang)}
                         </span>{' '}
-                        · {invite.department}
+                        · {localizeDepartment(invite.department, lang)}
                       </p>
                     </div>
                     <button
@@ -2526,8 +2920,8 @@ export function AdminPanel({
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>
                         {revokingInviteId === invite.id
-                          ? 'বাতিল হচ্ছে...'
-                          : 'বাতিল করুন'}
+                          ? t('বাতিল হচ্ছে...', 'Revoking...')
+                          : t('বাতিল করুন', 'Revoke')}
                       </span>
                     </button>
                   </div>
@@ -2542,10 +2936,16 @@ export function AdminPanel({
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 tabular-nums">
-                    নিবন্ধিত ব্যবহারকারী ও রোল ({filteredDirectoryProfiles.length})
+                    {t(
+                      `নিবন্ধিত ব্যবহারকারী ও রোল (${filteredDirectoryProfiles.length})`,
+                      `Registered Users & Roles (${filteredDirectoryProfiles.length})`,
+                    )}
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    নিজের এবং মূল বুটস্ট্র্যাপড অ্যাডমিনের ({BOOTSTRAPPED_ADMIN_EMAIL}) রোল পরিবর্তন সুরক্ষিত।
+                    {t(
+                      `নিজের এবং মূল বুটস্ট্র্যাপড অ্যাডমিনের (${BOOTSTRAPPED_ADMIN_EMAIL}) রোল পরিবর্তন সুরক্ষিত।`,
+                      `Your own account and the primary bootstrapped admin (${BOOTSTRAPPED_ADMIN_EMAIL}) are protected from role changes.`,
+                    )}
                   </p>
                 </div>
 
@@ -2555,7 +2955,10 @@ export function AdminPanel({
                     type="text"
                     value={roleSearch}
                     onChange={(e) => setRoleSearch(e.target.value)}
-                    placeholder="নাম, ইমেইল বা ডিপার্টমেন্ট..."
+                    placeholder={t(
+                      'নাম, ইমেইল বা ডিপার্টমেন্ট...',
+                      'Name, email, or department...',
+                    )}
                     className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
                   />
                 </div>
@@ -2564,22 +2967,40 @@ export function AdminPanel({
               <div className="flex flex-wrap items-center gap-1.5">
                 {(
                   [
-                    { id: 'all', label: `সব (${directoryProfiles.length})` },
+                    {
+                      id: 'all',
+                      label: t(
+                        `সব (${directoryProfiles.length})`,
+                        `All (${directoryProfiles.length})`,
+                      ),
+                    },
                     {
                       id: 'admin',
-                      label: `অ্যাডমিন (${observationStats.roleCounts.admin})`,
+                      label: t(
+                        `অ্যাডমিন (${observationStats.roleCounts.admin})`,
+                        `Admin (${observationStats.roleCounts.admin})`,
+                      ),
                     },
                     {
                       id: 'manager',
-                      label: `ম্যানেজার (${observationStats.roleCounts.manager})`,
+                      label: t(
+                        `ম্যানেজার (${observationStats.roleCounts.manager})`,
+                        `Manager (${observationStats.roleCounts.manager})`,
+                      ),
                     },
                     {
                       id: 'teacher',
-                      label: `শিক্ষক (${observationStats.roleCounts.teacher})`,
+                      label: t(
+                        `শিক্ষক (${observationStats.roleCounts.teacher})`,
+                        `Teacher (${observationStats.roleCounts.teacher})`,
+                      ),
                     },
                     {
                       id: 'student',
-                      label: `শিক্ষার্থী (${observationStats.roleCounts.student})`,
+                      label: t(
+                        `শিক্ষার্থী (${observationStats.roleCounts.student})`,
+                        `Student (${observationStats.roleCounts.student})`,
+                      ),
                     },
                   ] as const
                 ).map((ft) => (
@@ -2600,18 +3021,55 @@ export function AdminPanel({
             </div>
 
             {filteredDirectoryProfiles.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-500">
-                এই ফিল্টারে কোনো নিবন্ধিত ব্যবহারকারী পাওয়া যায়নি।
+              <div className="p-8 text-center text-xs text-slate-500 space-y-2.5">
+                <p>
+                  {roleFilterTab !== 'all' && roleSearch.trim()
+                    ? t(
+                        'নির্বাচিত রোল ফিল্টারে এই নামে বা ইমেইলে কোনো নিবন্ধিত ব্যবহারকারী পাওয়া যায়নি।',
+                        'No registered user matched this search within the selected role filter.',
+                      )
+                    : t(
+                        'এই ফিল্টারে কোনো নিবন্ধিত ব্যবহারকারী পাওয়া যায়নি।',
+                        'No registered users found in this filter.',
+                      )}
+                </p>
+                {(roleFilterTab !== 'all' || roleSearch.trim() !== '') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRoleFilterTab('all');
+                      if (roleFilterTab === 'all') {
+                        setRoleSearch('');
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 font-semibold hover:bg-slate-100 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>
+                      {roleFilterTab !== 'all'
+                        ? t('সব রোলের মধ্যে দেখুন', 'Show all roles')
+                        : t('সার্চ রিসেট করুন', 'Reset search')}
+                    </span>
+                  </button>
+                )}
               </div>
             ) : (
               <div className="overflow-x-auto max-h-[520px]">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                      <th className="py-2.5 px-4">ব্যবহারকারী ও ইমেইল</th>
-                      <th className="py-2.5 px-4">টেকনোলজি ও শিফট</th>
-                      <th className="py-2.5 px-4">বর্তমান রোল</th>
-                      <th className="py-2.5 px-4 text-right">রোল পরিবর্তন</th>
+                      <th className="py-2.5 px-4">
+                        {t('ব্যবহারকারী ও ইমেইল', 'User & Email')}
+                      </th>
+                      <th className="py-2.5 px-4">
+                        {t('টেকনোলজি ও শিফট', 'Technology & Shift')}
+                      </th>
+                      <th className="py-2.5 px-4">
+                        {t('বর্তমান রোল', 'Current Role')}
+                      </th>
+                      <th className="py-2.5 px-4 text-right">
+                        {t('রোল পরিবর্তন', 'Change Role')}
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 text-xs">
@@ -2629,34 +3087,36 @@ export function AdminPanel({
                           <td className="py-3 px-4">
                             <p className="font-semibold text-slate-900">
                               {member.full_name}
-                              {isSelf ? ' (আপনি)' : ''}
+                              {isSelf ? t(' (আপনি)', ' (You)') : ''}
                             </p>
                             <p className="font-mono text-[11px] text-slate-500 mt-0.5">
                               {member.email}
                             </p>
                           </td>
                           <td className="py-3 px-4 text-slate-600">
-                            <span>{member.department}</span>
+                            <span>{localizeDepartment(member.department, lang)}</span>
                             {member.shift && (
                               <span className="text-slate-400">
                                 {' '}
-                                · {SHIFT_BN[member.shift] ?? member.shift}
+                                · {localizeShift(member.shift, lang)}
                               </span>
                             )}
                           </td>
                           <td className="py-3 px-4 font-semibold text-slate-800 whitespace-nowrap">
-                            {ROLE_BN[member.role]}
+                            {localizeRole(member.role, lang)}
                           </td>
                           <td className="py-3 px-4 text-right whitespace-nowrap">
                             {locked ? (
                               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-800">
                                 <Lock className="w-3.5 h-3.5 shrink-0" />
-                                <span>সুরক্ষিত অ্যাকাউন্ট</span>
+                                <span>
+                                  {t('সুরক্ষিত অ্যাকাউন্ট', 'Protected Account')}
+                                </span>
                               </span>
                             ) : (
                               <div className="inline-flex items-center gap-2">
                                 <select
-                                  aria-label={`${member.full_name} রোল`}
+                                  aria-label={`${member.full_name} ${t('রোল', 'role')}`}
                                   value={selectedRole}
                                   disabled={locked || isBusy}
                                   onChange={(e) =>
@@ -2668,16 +3128,16 @@ export function AdminPanel({
                                   className="px-2.5 py-1.5 text-xs font-medium border border-slate-300 rounded-lg bg-white"
                                 >
                                   <option value="student">
-                                    শিক্ষার্থী (Student)
+                                    {localizeRole('student', lang)}
                                   </option>
                                   <option value="teacher">
-                                    শিক্ষক (Teacher)
+                                    {localizeRole('teacher', lang)}
                                   </option>
                                   <option value="manager">
-                                    ম্যানেজার (Manager)
+                                    {localizeRole('manager', lang)}
                                   </option>
                                   <option value="admin">
-                                    অ্যাডমিন (Admin)
+                                    {localizeRole('admin', lang)}
                                   </option>
                                 </select>
                                 <button
@@ -2697,7 +3157,9 @@ export function AdminPanel({
                                   }
                                   className="px-3 py-1.5 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-45 cursor-pointer whitespace-nowrap"
                                 >
-                                  {isBusy ? 'আপডেট হচ্ছে...' : 'রোল সেভ'}
+                                  {isBusy
+                                    ? t('আপডেট হচ্ছে...', 'Updating...')
+                                    : t('রোল সেভ', 'Save Role')}
                                 </button>
                               </div>
                             )}
@@ -2722,10 +3184,18 @@ export function AdminPanel({
               <div>
                 <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
                   <FileSpreadsheet className="w-5 h-5 text-blue-700 shrink-0" />
-                  <span>ছবি স্ক্যান ও বাল্ক ইম্পোর্ট স্টুডিও</span>
+                  <span>
+                    {t(
+                      'ছবি স্ক্যান ও বাল্ক ইম্পোর্ট স্টুডিও',
+                      'Image Scan & Bulk Import Studio',
+                    )}
+                  </span>
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 mt-1">
-                  রোল শিটের ছবি বা CSV/Excel ফাইল দিন—পাশাপাশি নিচ থেকে শিফট, সেকশন, সেমিস্টার বা সেশন আগে থেকেই বা স্ক্যানের পর সহজেই সেট করুন।
+                  {t(
+                    'রোল শিট, শিক্ষক পরিচিতি ছবির গ্যালারি (একসাথে একাধিক ছবি) বা CSV/Excel ফাইল দিন—পাশাপাশি নিচ থেকে টেকনোলজি ও শিফট আগে বা পরে সেট করুন।',
+                    'Upload roll sheets, multiple faculty portrait-grid photos at once, or CSV/Excel files—and optionally set technology or shift overrides before or after scanning.',
+                  )}
                 </p>
               </div>
 
@@ -2744,7 +3214,7 @@ export function AdminPanel({
                     }`}
                   >
                     <Users className="w-3.5 h-3.5 text-blue-700" />
-                    <span>শিক্ষার্থী</span>
+                    <span>{t('শিক্ষার্থী', 'Students')}</span>
                   </button>
                   <button
                     type="button"
@@ -2759,7 +3229,7 @@ export function AdminPanel({
                     }`}
                   >
                     <UserCheck className="w-3.5 h-3.5 text-blue-700" />
-                    <span>শিক্ষক</span>
+                    <span>{t('শিক্ষক', 'Faculty')}</span>
                   </button>
                 </div>
 
@@ -2769,20 +3239,51 @@ export function AdminPanel({
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5 text-blue-700" />
-                  <span>নমুনা CSV</span>
+                  <span>{t('নমুনা CSV', 'Sample CSV')}</span>
                 </button>
               </div>
             </div>
+
+            {importKind === 'faculty' && (
+              <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 text-xs text-slate-700 space-y-1">
+                <p className="font-bold text-slate-900 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                  <span>
+                    {t(
+                      'একাধিক বিভাগের পরিচিতি পাতা ও ছবির পোর্ট্রেট কার্ড স্ক্যান সাপোর্ট',
+                      'Multi-Photo Faculty Showcase & Portrait Grid Extraction',
+                    )}
+                  </span>
+                </p>
+                <p>
+                  {t(
+                    'ম্যাগাজিন/স্যুভেনিরের "কম্পিউটার বিভাগের পরিচিতি" ধরনের একাধিক পাতা একসাথে সিলেক্ট করলে AI প্রতিটি কার্ডের নাম, পদবি, খন্ডকালীন/অতিথি স্ট্যাটাস এবং মুখের ছবি স্বয়ংক্রিয়ভাবে ক্রপ করে বসাবে। প্রিভিউ থেকে অবাঞ্ছিত সারি (যেমন অফিস সহায়ক) বাদ দিয়ে সেভ করুন।',
+                    'Select one or multiple department faculty pages together. AI extracts names, designations, guest/part-time teacher flags, and automatically crops each portrait photo. Review and remove non-teaching staff before saving.',
+                  )}
+                </p>
+              </div>
+            )}
 
             {/* Step 2: Dedicated Shift / Section / Semester / Session Controls (Pre & Post Upload) */}
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-xs font-bold uppercase tracking-wide text-slate-700">
-                    শিফট, সেকশন ও সেমিস্টার তথ্য (ছবি বা ফাইল দেওয়ার আগে/পরে সেট করুন)
+                    {importKind === 'faculty'
+                      ? t(
+                          'টেকনোলজি ও শিফট তথ্য (ছবি বা ফাইল দেওয়ার আগে/পরে সেট করুন)',
+                          'Technology & Shift Defaults (Before or After Upload)',
+                        )
+                      : t(
+                          'শিফট, সেকশন ও সেমিস্টার তথ্য (ছবি বা ফাইল দেওয়ার আগে/পরে সেট করুন)',
+                          'Shift, Section & Semester Defaults (Before or After Upload)',
+                        )}
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    খালি রাখলে ছবি বা ফাইল থেকে স্বয়ংক্রিয়ভাবে নেওয়া হবে; এখানে কিছু নির্বাচন করলে সেটি সব সারিতে যুক্ত হবে।
+                    {t(
+                      'খালি রাখলে ছবি বা ফাইল থেকে স্বয়ংক্রিয়ভাবে নেওয়া হবে; এখানে কিছু নির্বাচন করলে সেটি সব সারিতে যুক্ত হবে।',
+                      'Leave blank to auto-detect from each photo or file; selecting a value overrides all rows in the preview.',
+                    )}
                   </p>
                 </div>
                 {hasImportDefaults && (
@@ -2792,7 +3293,7 @@ export function AdminPanel({
                     className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
                   >
                     <RotateCcw className="w-3 h-3" />
-                    <span>স্বয়ংক্রিয় মোডে ফেরান</span>
+                    <span>{t('স্বয়ংক্রিয় মোডে ফেরান', 'Reset to Auto-Detect')}</span>
                   </button>
                 )}
               </div>
@@ -2803,7 +3304,7 @@ export function AdminPanel({
                     htmlFor="imp-dept"
                     className="block text-xs font-semibold text-slate-700 mb-1"
                   >
-                    টেকনোলজি / ডিপার্টমেন্ট
+                    {t('টেকনোলজি / ডিপার্টমেন্ট', 'Technology / Department')}
                   </label>
                   <select
                     id="imp-dept"
@@ -2813,10 +3314,12 @@ export function AdminPanel({
                     }
                     className="w-full px-3 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                   >
-                    <option value="">ছবি/ফাইল থেকে স্বয়ংক্রিয়</option>
+                    <option value="">
+                      {t('ছবি/ফাইল থেকে স্বয়ংক্রিয়', 'Auto-detect from photo/file')}
+                    </option>
                     {BSPI_DEPARTMENTS.map((dept) => (
                       <option key={dept} value={dept}>
-                        {dept}
+                        {localizeDepartment(dept, lang)}
                       </option>
                     ))}
                   </select>
@@ -2827,7 +3330,7 @@ export function AdminPanel({
                     htmlFor="imp-shift"
                     className="block text-xs font-semibold text-slate-700 mb-1"
                   >
-                    শিফট
+                    {t('শিফট', 'Shift')}
                   </label>
                   <select
                     id="imp-shift"
@@ -2837,11 +3340,15 @@ export function AdminPanel({
                     }
                     className="w-full px-3 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                   >
-                    <option value="">স্বয়ংক্রিয়</option>
+                    <option value="">
+                      {importKind === 'faculty'
+                        ? t('স্বয়ংক্রিয় (উভয় শিফট)', 'Auto (Both Shifts)')
+                        : t('স্বয়ংক্রিয়', 'Auto')}
+                    </option>
                     {(importKind === 'faculty' ? FACULTY_SHIFTS : SHIFTS).map(
                       (sh) => (
                         <option key={sh} value={sh}>
-                          {SHIFT_BN[sh] ?? sh}
+                          {localizeShift(sh, lang)}
                         </option>
                       ),
                     )}
@@ -2855,7 +3362,7 @@ export function AdminPanel({
                         htmlFor="imp-semester"
                         className="block text-xs font-semibold text-slate-700 mb-1"
                       >
-                        সেমিস্টার
+                        {t('সেমিস্টার', 'Semester')}
                       </label>
                       <select
                         id="imp-semester"
@@ -2870,10 +3377,12 @@ export function AdminPanel({
                             : 'border-slate-300'
                         }`}
                       >
-                        <option value="">স্বয়ংক্রিয় / নির্বাচন</option>
+                        <option value="">
+                          {t('স্বয়ংক্রিয় / নির্বাচন', 'Auto / Select')}
+                        </option>
                         {SEMESTERS.map((sem) => (
                           <option key={sem} value={sem}>
-                            {SEMESTER_BN[sem] ?? sem}
+                            {localizeSemester(sem, lang)}
                           </option>
                         ))}
                       </select>
@@ -2884,7 +3393,7 @@ export function AdminPanel({
                         htmlFor="imp-section"
                         className="block text-xs font-semibold text-slate-700 mb-1"
                       >
-                        সেকশন (ঐচ্ছিক)
+                        {t('সেকশন (ঐচ্ছিক)', 'Section (Optional)')}
                       </label>
                       <input
                         id="imp-section"
@@ -2895,7 +3404,7 @@ export function AdminPanel({
                         onChange={(e) =>
                           handleImportOverrideChange({ section: e.target.value })
                         }
-                        placeholder="যেমন: A / B"
+                        placeholder={t('যেমন: A / B', 'e.g. A / B')}
                         className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                       />
                       <datalist id="import-section-list">
@@ -2911,7 +3420,7 @@ export function AdminPanel({
                         htmlFor="imp-session"
                         className="block text-xs font-semibold text-slate-700 mb-1"
                       >
-                        সেশন / ব্যাচ
+                        {t('সেশন / ব্যাচ', 'Session / Batch')}
                       </label>
                       <div className="grid grid-cols-2 gap-1.5">
                         <input
@@ -2923,7 +3432,7 @@ export function AdminPanel({
                             handleImportOverrideChange({ session: e.target.value })
                           }
                           placeholder="2023-24"
-                          aria-label="সেশন"
+                          aria-label={t('সেশন', 'Session')}
                           className="w-full px-2.5 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                         />
                         <input
@@ -2933,8 +3442,8 @@ export function AdminPanel({
                           onChange={(e) =>
                             handleImportOverrideChange({ batch: e.target.value })
                           }
-                          placeholder="ব্যাচ"
-                          aria-label="ব্যাচ"
+                          placeholder={t('ব্যাচ', 'Batch')}
+                          aria-label={t('ব্যাচ', 'Batch')}
                           className="w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                         />
                       </div>
@@ -2944,7 +3453,7 @@ export function AdminPanel({
               </div>
             </div>
 
-            {/* Step 3: File & Image Drop / Upload Box */}
+            {/* Step 3: Multi-Image & Bulk File Upload Box */}
             <div className="border-2 border-dashed border-slate-300 rounded-xl p-6 text-center bg-slate-50/70 space-y-3.5">
               <div className="flex items-center justify-center gap-2 text-blue-700">
                 <ImageIcon className="w-6 h-6" />
@@ -2953,11 +3462,22 @@ export function AdminPanel({
               <div>
                 <p className="text-sm font-semibold text-slate-900">
                   {selectedFileName
-                    ? `নির্বাচিত ফাইল: ${selectedFileName}`
-                    : 'রোল শিট / শিক্ষক তালিকার ছবি অথবা .csv, .xlsx, .json ফাইল দিন'}
+                    ? `${t('নির্বাচিত:', 'Selected:')} ${selectedFileName}`
+                    : importKind === 'faculty'
+                      ? t(
+                          'শিক্ষক পরিচিতি ছবির এক বা একাধিক পাতা অথবা .csv, .xlsx, .json ফাইল দিন',
+                          'Upload one or multiple faculty showcase photos or a .csv, .xlsx, .json file',
+                        )
+                      : t(
+                          'রোল শিটের এক বা একাধিক ছবি অথবা .csv, .xlsx, .json ফাইল দিন',
+                          'Upload one or multiple roll sheet photos or a .csv, .xlsx, .json file',
+                        )}
                 </p>
                 <p className="text-xs text-slate-500 mt-1">
-                  শুধুমাত্র BSPI-এর ৬টি আসল টেকনোলজি গ্রহণ করা হবে। একই রোল আগে থাকলে নতুন তথ্যে আপডেট হবে।
+                  {t(
+                    'শুধুমাত্র BSPI-এর ৬টি আসল টেকনোলজি গ্রহণ করা হবে। আগে থাকা রেকর্ড নতুন তথ্য ও ছবিতে আপডেট হবে।',
+                    'Only BSPI’s 6 official technologies are accepted. Existing matching records will update with newly extracted info and photos.',
+                  )}
                 </p>
               </div>
 
@@ -2968,7 +3488,12 @@ export function AdminPanel({
                   onChange={(e) => setAutoSaveScannedImage(e.target.checked)}
                   className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
                 />
-                <span>ছবি আপলোড করলেই সাথে সাথে ডাটাবেসে অটো-সেভ করুন</span>
+                <span>
+                  {t(
+                    'একটি ছবি আপলোড করলেই সাথে সাথে ডাটাবেসে অটো-সেভ করুন (একাধিক ছবিতে প্রিভিউ দেখাবে)',
+                    'Auto-save immediately when scanning a single photo (multi-photo scans open preview first)',
+                  )}
+                </span>
               </label>
 
               <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
@@ -2976,17 +3501,31 @@ export function AdminPanel({
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>
                     {scanningImage
-                      ? 'ছবি পড়া ও সেভ হচ্ছে...'
-                      : 'ছবি থেকে স্ক্যান ও সেভ (AI)'}
+                      ? scanProgress
+                        ? t(
+                            `স্ক্যান হচ্ছে (${scanProgress.current}/${scanProgress.total})...`,
+                            `Scanning (${scanProgress.current}/${scanProgress.total})...`,
+                          )
+                        : t('ছবি পড়া হচ্ছে...', 'Scanning photos...')
+                      : importKind === 'faculty'
+                        ? t(
+                            'শিক্ষক পরিচিতি ছবি স্ক্যান (AI · একাধিক)',
+                            'Scan Faculty Photos (AI · Multi)',
+                          )
+                        : t(
+                            'ছবি থেকে স্ক্যান (AI · একাধিক)',
+                            'Scan Sheet Photos (AI · Multi)',
+                          )}
                   </span>
                   <input
                     ref={imageInputRef}
                     type="file"
+                    multiple
                     accept="image/jpeg,image/png,image/webp"
                     onChange={(e) => {
-                      const imgFile = e.target.files?.[0];
-                      if (imgFile) {
-                        void handleSheetImageFile(imgFile);
+                      const imgFiles = Array.from(e.target.files ?? []);
+                      if (imgFiles.length > 0) {
+                        void handleSheetImageFiles(imgFiles, false);
                       }
                     }}
                     className="sr-only"
@@ -2997,11 +3536,14 @@ export function AdminPanel({
                 <label className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 cursor-pointer">
                   <Upload className="w-3.5 h-3.5 text-blue-700" />
                   <span>
-                    {parsingFile ? 'ফাইল পড়া হচ্ছে...' : 'CSV / Excel / JSON আপলোড'}
+                    {parsingFile
+                      ? t('ফাইল পড়া হচ্ছে...', 'Reading file...')
+                      : t('CSV / Excel / JSON আপলোড', 'Upload CSV / Excel / JSON')}
                   </span>
                   <input
                     ref={fileInputRef}
                     type="file"
+                    multiple
                     accept=".csv,.xlsx,.json,image/jpeg,image/png,image/webp,text/csv,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                     onChange={(e) => void handleFileSelect(e)}
                     className="sr-only"
@@ -3016,49 +3558,174 @@ export function AdminPanel({
                     className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
-                    <span>প্রিভিউ পরিষ্কার করুন</span>
+                    <span>{t('প্রিভিউ পরিষ্কার করুন', 'Clear Preview')}</span>
                   </button>
                 )}
               </div>
             </div>
 
-            {scannedImagePreviewUrl && (
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 flex flex-col sm:flex-row sm:items-center gap-4">
-                <img
-                  src={scannedImagePreviewUrl}
-                  alt="স্ক্যান করা শিটের প্রিভিউ"
-                  className="w-20 h-24 object-cover rounded-lg border border-slate-200 bg-white shrink-0"
-                />
-                <div className="space-y-1 min-w-0">
-                  <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-blue-700 shrink-0" />
-                    <span>
-                      {scanningImage
-                        ? 'AI দিয়ে শিটের তথ্য বিশ্লেষণ করা হচ্ছে...'
-                        : 'ছবি বিশ্লেষণ সম্পন্ন'}
-                    </span>
-                  </p>
-                  {scannedSheetSummary && (
-                    <p className="text-xs text-slate-600">{scannedSheetSummary}</p>
-                  )}
-                  {autoSavedSummary && (
-                    <p className="text-xs font-semibold text-emerald-700 flex items-center gap-1.5">
-                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                      <span>
-                        ডাটাবেসে অটো-সেভ সম্পন্ন:{' '}
-                        {autoSavedSummary.created > 0
-                          ? `${autoSavedSummary.created}টি নতুন`
-                          : ''}
-                        {autoSavedSummary.created > 0 && autoSavedSummary.updated > 0
-                          ? ' ও '
-                          : ''}
-                        {autoSavedSummary.updated > 0
-                          ? `${autoSavedSummary.updated}টি আপডেট`
-                          : ''}
-                      </span>
-                    </p>
-                  )}
+            {/* Scanned Pages Summary & Multi-Photo Append Bar */}
+            {(scannedImagePreviewUrl || scannedPages.length > 0) && (
+              <div
+                className={`rounded-xl border p-4 space-y-3 ${
+                  scanErrorMessage && !scanningImage && !rawScannedSheet
+                    ? 'border-red-200 bg-red-50/60'
+                    : 'border-slate-200 bg-slate-50/70'
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-start sm:items-center gap-4 min-w-0">
+                    {scannedImagePreviewUrl && (
+                      <img
+                        src={scannedImagePreviewUrl}
+                        alt={t('স্ক্যান করা শিটের প্রিভিউ', 'Scanned sheet preview')}
+                        className="w-20 h-24 object-cover rounded-lg border border-slate-200 bg-white shrink-0"
+                      />
+                    )}
+                    <div className="space-y-1 min-w-0">
+                      {scanningImage ? (
+                        <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                          <Sparkles className="w-3.5 h-3.5 text-blue-700 shrink-0 animate-pulse" />
+                          <span>
+                            {scanProgress
+                              ? t(
+                                  `AI দিয়ে ছবি বিশ্লেষণ ও পোর্ট্রেট ক্রপ হচ্ছে (${scanProgress.current}/${scanProgress.total}): ${scanProgress.fileName}`,
+                                  `Analyzing photo & cropping portraits (${scanProgress.current}/${scanProgress.total}): ${scanProgress.fileName}`,
+                                )
+                              : t(
+                                  'AI দিয়ে শিটের তথ্য বিশ্লেষণ করা হচ্ছে...',
+                                  'Analyzing sheet data with AI...',
+                                )}
+                          </span>
+                        </p>
+                      ) : scanErrorMessage && !rawScannedSheet ? (
+                        <>
+                          <p className="text-xs font-bold text-red-800 flex items-center gap-1.5">
+                            <AlertCircle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                            <span>
+                              {t('ছবি স্ক্যান সম্পন্ন হয়নি', 'Image scan failed')}
+                            </span>
+                          </p>
+                          <p className="text-xs text-red-700">{scanErrorMessage}</p>
+                        </>
+                      ) : rawScannedSheet ? (
+                        <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                          <span>
+                            {t(
+                              `ছবি বিশ্লেষণ সম্পন্ন (${scannedPages.length || 1}টি পাতা)`,
+                              `Scan complete (${scannedPages.length || 1} page${(scannedPages.length || 1) === 1 ? '' : 's'})`,
+                            )}
+                          </span>
+                        </p>
+                      ) : null}
+
+                      {scannedSheetSummary && rawScannedSheet && (
+                        <p className="text-xs text-slate-600">{scannedSheetSummary}</p>
+                      )}
+                      {autoSavedSummary && (
+                        <p className="text-xs font-semibold text-emerald-700 flex items-center gap-1.5">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            {t('ডাটাবেসে অটো-সেভ সম্পন্ন:', 'Auto-saved to database:')}{' '}
+                            {autoSavedSummary.created > 0
+                              ? t(
+                                  `${autoSavedSummary.created}টি নতুন`,
+                                  `${autoSavedSummary.created} created`,
+                                )
+                              : ''}
+                            {autoSavedSummary.created > 0 &&
+                            autoSavedSummary.updated > 0
+                              ? t(' ও ', ' and ')
+                              : ''}
+                            {autoSavedSummary.updated > 0
+                              ? t(
+                                  `${autoSavedSummary.updated}টি আপডেট`,
+                                  `${autoSavedSummary.updated} updated`,
+                                )
+                              : ''}
+                          </span>
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {!scanningImage && !importingBatch && rawScannedSheet && (
+                      <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-blue-200 bg-white text-blue-700 text-xs font-semibold hover:bg-blue-50 cursor-pointer whitespace-nowrap">
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>
+                          {t('+ আরও ছবি যোগ করুন', '+ Add More Photos')}
+                        </span>
+                        <input
+                          type="file"
+                          multiple
+                          accept="image/jpeg,image/png,image/webp"
+                          onChange={(e) => {
+                            const moreFiles = Array.from(e.target.files ?? []);
+                            if (moreFiles.length > 0) {
+                              void handleSheetImageFiles(moreFiles, true);
+                            }
+                            e.target.value = '';
+                          }}
+                          className="sr-only"
+                        />
+                      </label>
+                    )}
+
+                    {scanErrorMessage &&
+                      !scanningImage &&
+                      !rawScannedSheet &&
+                      lastScannedFile && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleSheetImageFiles([lastScannedFile], false)
+                          }
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 shrink-0 cursor-pointer whitespace-nowrap"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>{t('আবার স্ক্যান করুন', 'Retry Scan')}</span>
+                        </button>
+                      )}
+                  </div>
                 </div>
+
+                {scannedPages.length > 1 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-2 border-t border-slate-200/80">
+                    {scannedPages.map((pg, idx) => (
+                      <div
+                        key={pg.id}
+                        className={`flex items-center gap-2.5 p-2 rounded-lg border bg-white text-xs ${
+                          pg.error ? 'border-red-200' : 'border-slate-200'
+                        }`}
+                      >
+                        <img
+                          src={pg.previewUrl}
+                          alt={pg.fileName}
+                          className="w-10 h-12 object-cover rounded border border-slate-200 shrink-0"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="font-semibold text-slate-900 truncate">
+                            {idx + 1}. {pg.fileName}
+                          </p>
+                          {pg.error ? (
+                            <p className="text-[11px] text-red-600 truncate">
+                              {pg.error}
+                            </p>
+                          ) : (
+                            <p className="text-[11px] text-slate-600 truncate tabular-nums">
+                              {pg.count} {t('টি রেকর্ড', 'records')}
+                              {pg.department
+                                ? ` · ${localizeDepartment(pg.department, lang)}`
+                                : ''}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </section>
@@ -3069,17 +3736,26 @@ export function AdminPanel({
               <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1 tabular-nums">
                   <p className="text-sm font-bold text-slate-900">
-                    প্রিভিউ ফলাফল — মোট {activePreview.totalRows}টি সারি
+                    {t(
+                      `প্রিভিউ ফলাফল — মোট ${activePreview.totalRows}টি সারি`,
+                      `Preview Result — ${activePreview.totalRows} total rows`,
+                    )}
                   </p>
                   <p className="text-xs text-slate-600 flex flex-wrap items-center gap-3">
                     <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      সঠিক সারি: {activePreview.validRows.length}টি
+                      {t(
+                        `সঠিক সারি: ${activePreview.validRows.length}টি`,
+                        `Valid rows: ${activePreview.validRows.length}`,
+                      )}
                     </span>
                     {activePreview.invalidRows.length > 0 && (
                       <span className="inline-flex items-center gap-1 text-amber-700 font-semibold">
                         <AlertTriangle className="w-3.5 h-3.5" />
-                        সতর্কতা/ত্রুটি: {activePreview.invalidRows.length}টি
+                        {t(
+                          `সতর্কতা/ত্রুটি: ${activePreview.invalidRows.length}টি`,
+                          `Warnings/Errors: ${activePreview.invalidRows.length}`,
+                        )}
                       </span>
                     )}
                   </p>
@@ -3088,7 +3764,9 @@ export function AdminPanel({
                 {autoSavedSummary ? (
                   <div className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0">
                     <CheckCircle2 className="w-4 h-4 text-emerald-700" />
-                    <span>ডাটাবেসে সংরক্ষিত হয়েছে</span>
+                    <span>
+                      {t('ডাটাবেসে সংরক্ষিত হয়েছে', 'Saved to Database')}
+                    </span>
                   </div>
                 ) : (
                   <button
@@ -3100,8 +3778,11 @@ export function AdminPanel({
                     <CheckCircle2 className="w-4 h-4" />
                     <span>
                       {importingBatch
-                        ? 'ডাটাবেসে সেভ হচ্ছে...'
-                        : `${activePreview.validRows.length}টি সঠিক রেকর্ড ইম্পোর্ট করুন`}
+                        ? t('ডাটাবেসে সেভ হচ্ছে...', 'Saving to Database...')
+                        : t(
+                            `${activePreview.validRows.length}টি সঠিক রেকর্ড ইম্পোর্ট করুন`,
+                            `Import ${activePreview.validRows.length} Valid Records`,
+                          )}
                     </span>
                   </button>
                 )}
@@ -3112,21 +3793,37 @@ export function AdminPanel({
                   <div className="px-5 py-3 border-b border-amber-200 flex items-center gap-2 text-xs font-bold text-amber-900">
                     <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
                     <span>
-                      নিচের সারিগুলোতে কিছু তথ্য অনুপস্থিত/ত্রুটিপূর্ণ (ওপরের শিফট/সেমিস্টার/ডিপার্টমেন্ট অপশন থেকে ঠিক করলে এগুলোও সেভ হবে):
+                      {t(
+                        'নিচের সারিগুলোতে কিছু তথ্য অনুপস্থিত/ত্রুটিপূর্ণ (ওপরের শিফট/সেমিস্টার/ডিপার্টমেন্ট অপশন থেকে ঠিক করলে এগুলোও সেভ হবে):',
+                        'Some fields are missing or invalid in the rows below (adjust Technology/Shift/Semester above to fix them):',
+                      )}
                     </span>
                   </div>
                   <div className="divide-y divide-amber-200/70 max-h-60 overflow-y-auto">
                     {activePreview.invalidRows.map((errRow) => (
                       <div
                         key={`${errRow.rowNumber}-${errRow.rawSummary}`}
-                        className="px-5 py-3 text-xs space-y-1"
+                        className="px-5 py-3 text-xs space-y-1 flex items-start justify-between gap-3"
                       >
-                        <p className="font-semibold text-amber-950 tabular-nums">
-                          সারি #{errRow.rowNumber}: {errRow.rawSummary}
-                        </p>
-                        <p className="text-amber-800">
-                          কারণ: {errRow.errors.join(' · ')}
-                        </p>
+                        <div className="min-w-0">
+                          <p className="font-semibold text-amber-950 tabular-nums">
+                            {t(`সারি #${errRow.rowNumber}:`, `Row #${errRow.rowNumber}:`)}{' '}
+                            {errRow.rawSummary}
+                          </p>
+                          <p className="text-amber-800">
+                            {t('কারণ:', 'Reason:')} {errRow.errors.join(' · ')}
+                          </p>
+                        </div>
+                        {(rawScannedSheet || rawBulkRows) && !autoSavedSummary && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemovePreviewRow(errRow.rowNumber)}
+                            aria-label={t('সারি বাদ দিন', 'Remove row')}
+                            className="p-1 rounded border border-amber-300 bg-white text-amber-800 hover:bg-amber-100 shrink-0 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -3135,14 +3832,23 @@ export function AdminPanel({
 
               {activePreview.validRows.length > 0 && (
                 <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-                  <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+                  <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
                     <h3 className="text-sm font-bold text-slate-900">
                       {autoSavedSummary
-                        ? 'ডাটাবেসে সেভ হওয়া তথ্যের তালিকা'
-                        : 'ইম্পোর্টের জন্য প্রস্তুত প্রিভিউ টেবিল'}
+                        ? t(
+                            'ডাটাবেসে সেভ হওয়া তথ্যের তালিকা',
+                            'Records Saved to Database',
+                          )
+                        : t(
+                            'ইম্পোর্টের জন্য প্রস্তুত প্রিভিউ টেবিল',
+                            'Preview Table Ready for Import',
+                          )}
                     </h3>
                     <span className="text-xs text-slate-500 tabular-nums">
-                      প্রথম {Math.min(100, activePreview.validRows.length)}টি দেখানো হচ্ছে
+                      {t(
+                        `প্রথম ${Math.min(100, activePreview.validRows.length)}টি দেখানো হচ্ছে`,
+                        `Showing first ${Math.min(100, activePreview.validRows.length)}`,
+                      )}
                     </span>
                   </div>
 
@@ -3151,14 +3857,27 @@ export function AdminPanel({
                       <table className="w-full text-left border-collapse">
                         <thead>
                           <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                            <th className="py-2.5 px-4">সারি</th>
-                            <th className="py-2.5 px-4">নাম</th>
-                            <th className="py-2.5 px-4">রোল</th>
-                            <th className="py-2.5 px-4">রেজিস্ট্রেশন</th>
-                            <th className="py-2.5 px-4">টেকনোলজি</th>
-                            <th className="py-2.5 px-4">শিফট</th>
-                            <th className="py-2.5 px-4">সেমিস্টার</th>
-                            <th className="py-2.5 px-4">সেকশন · সেশন</th>
+                            <th className="py-2.5 px-4">{t('সারি', 'Row')}</th>
+                            <th className="py-2.5 px-4">{t('নাম', 'Name')}</th>
+                            <th className="py-2.5 px-4">{t('রোল', 'Roll')}</th>
+                            <th className="py-2.5 px-4">
+                              {t('রেজিস্ট্রেশন', 'Registration')}
+                            </th>
+                            <th className="py-2.5 px-4">
+                              {t('টেকনোলজি', 'Technology')}
+                            </th>
+                            <th className="py-2.5 px-4">{t('শিফট', 'Shift')}</th>
+                            <th className="py-2.5 px-4">
+                              {t('সেমিস্টার', 'Semester')}
+                            </th>
+                            <th className="py-2.5 px-4">
+                              {t('সেকশন · সেশন', 'Section · Session')}
+                            </th>
+                            {(rawScannedSheet || rawBulkRows) && !autoSavedSummary && (
+                              <th className="py-2.5 px-3 text-right">
+                                {t('বাদ', 'Drop')}
+                              </th>
+                            )}
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-200 text-xs">
@@ -3177,22 +3896,38 @@ export function AdminPanel({
                                 {row.registration_number || '—'}
                               </td>
                               <td className="py-2 px-4 text-slate-700">
-                                {row.department}
+                                {localizeDepartment(row.department, lang)}
                               </td>
                               <td className="py-2 px-4 text-slate-600">
-                                {SHIFT_BN[row.shift] ?? row.shift}
+                                {localizeShift(row.shift, lang)}
                               </td>
                               <td className="py-2 px-4 text-slate-700">
-                                {SEMESTER_BN[row.semester] ?? row.semester}
+                                {localizeSemester(row.semester, lang)}
                               </td>
                               <td className="py-2 px-4 font-mono text-slate-600 tabular-nums">
                                 {[
-                                  row.section ? `সেকশন ${row.section}` : '',
+                                  row.section
+                                    ? `${t('সেকশন', 'Sec')} ${row.section}`
+                                    : '',
                                   row.session || row.batch || '',
                                 ]
                                   .filter(Boolean)
                                   .join(' · ') || '—'}
                               </td>
+                              {(rawScannedSheet || rawBulkRows) && !autoSavedSummary && (
+                                <td className="py-2 px-3 text-right">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleRemovePreviewRow(row.rowNumber)
+                                    }
+                                    aria-label={t('সারি বাদ দিন', 'Remove row')}
+                                    className="p-1 rounded border border-slate-200 text-slate-500 hover:text-red-700 hover:border-red-200 hover:bg-red-50 cursor-pointer"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </td>
+                              )}
                             </tr>
                           ))}
                         </tbody>
@@ -3203,13 +3938,24 @@ export function AdminPanel({
                       <table className="w-full text-left border-collapse">
                         <thead>
                           <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                            <th className="py-2.5 px-4">সারি</th>
-                            <th className="py-2.5 px-4">শিক্ষকের নাম</th>
-                            <th className="py-2.5 px-4">পদবি</th>
-                            <th className="py-2.5 px-4">টেকনোলজি</th>
-                            <th className="py-2.5 px-4">শিফট</th>
-                            <th className="py-2.5 px-4">ফোন</th>
-                            <th className="py-2.5 px-4">ইমেইল</th>
+                            <th className="py-2.5 px-4">{t('সারি', 'Row')}</th>
+                            <th className="py-2.5 px-4">
+                              {t('ছবি ও শিক্ষকের নাম', 'Photo & Name')}
+                            </th>
+                            <th className="py-2.5 px-4">
+                              {t('পদবি', 'Designation')}
+                            </th>
+                            <th className="py-2.5 px-4">
+                              {t('টেকনোলজি', 'Technology')}
+                            </th>
+                            <th className="py-2.5 px-4">{t('শিফট', 'Shift')}</th>
+                            <th className="py-2.5 px-4">{t('ফোন', 'Phone')}</th>
+                            <th className="py-2.5 px-4">{t('ইমেইল', 'Email')}</th>
+                            {(rawScannedSheet || rawBulkRows) && !autoSavedSummary && (
+                              <th className="py-2.5 px-3 text-right">
+                                {t('বাদ', 'Drop')}
+                              </th>
+                            )}
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-200 text-xs">
@@ -3219,17 +3965,28 @@ export function AdminPanel({
                                 #{row.rowNumber}
                               </td>
                               <td className="py-2 px-4 font-medium text-slate-900">
-                                {row.full_name}
-                                {row.is_guest_teacher ? ' (অতিথি)' : ''}
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <AvatarBadge
+                                    name={row.full_name}
+                                    photoUrl={row.photo_url}
+                                    size="sm"
+                                  />
+                                  <span className="truncate">
+                                    {row.full_name}
+                                    {row.is_guest_teacher
+                                      ? t(' (অতিথি)', ' (Guest)')
+                                      : ''}
+                                  </span>
+                                </div>
                               </td>
                               <td className="py-2 px-4 text-slate-700">
                                 {row.designation}
                               </td>
                               <td className="py-2 px-4 text-slate-700">
-                                {row.department}
+                                {localizeDepartment(row.department, lang)}
                               </td>
                               <td className="py-2 px-4 text-slate-600">
-                                {SHIFT_BN[row.shift] ?? row.shift}
+                                {localizeShift(row.shift, lang)}
                               </td>
                               <td className="py-2 px-4 font-mono text-slate-600">
                                 {row.contact_phone || '—'}
@@ -3237,6 +3994,20 @@ export function AdminPanel({
                               <td className="py-2 px-4 font-mono text-slate-600">
                                 {row.contact_email || '—'}
                               </td>
+                              {(rawScannedSheet || rawBulkRows) && !autoSavedSummary && (
+                                <td className="py-2 px-3 text-right">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleRemovePreviewRow(row.rowNumber)
+                                    }
+                                    aria-label={t('সারি বাদ দিন', 'Remove row')}
+                                    className="p-1 rounded border border-slate-200 text-slate-500 hover:text-red-700 hover:border-red-200 hover:bg-red-50 cursor-pointer"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </td>
+                              )}
                             </tr>
                           ))}
                         </tbody>

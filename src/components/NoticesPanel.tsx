@@ -47,6 +47,11 @@ import {
 } from '../lib/imageUtils';
 import { NoticesSkeleton } from './Skeletons';
 import { useToast } from './ToastProvider';
+import {
+  localizeDepartment,
+  localizeNoticeCategory,
+  useLanguage,
+} from '../lib/i18n';
 
 interface NoticesPanelProps {
   profile: UserProfile;
@@ -65,6 +70,7 @@ export function NoticesPanel({
   loading,
 }: NoticesPanelProps) {
   const { showToast } = useToast();
+  const { lang, t } = useLanguage();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>('All');
   const [urgentOnly, setUrgentOnly] = useState(false);
@@ -174,14 +180,14 @@ export function NoticesPanel({
       }, 1800);
       showToast({
         type: 'success',
-        title: 'Notice copied',
+        title: t('নোটিশ কপি হয়েছে', 'Notice copied'),
         description: notice.title,
       });
     } catch {
       showToast({
         type: 'error',
-        title: 'Copy failed',
-        description: 'Clipboard permission was unavailable.',
+        title: t('কপি করা যায়নি', 'Copy failed'),
+        description: t('ক্লিপবোর্ড পারমিশন পাওয়া যায়নি।', 'Clipboard permission was unavailable.'),
       });
     }
   }
@@ -209,13 +215,19 @@ export function NoticesPanel({
 
       showToast({
         type: 'success',
-        title: alreadySaved ? 'Bookmark removed' : 'Notice bookmarked',
+        title: alreadySaved
+          ? t('সংরক্ষণ সরানো হয়েছে', 'Bookmark removed')
+          : t('নোটিশ সংরক্ষণ হয়েছে', 'Notice bookmarked'),
         description: notice.title,
       });
     } catch (err) {
       const msg = formatFirebaseError(err);
       setError(msg);
-      showToast({ type: 'error', title: 'Bookmark update failed', description: msg });
+      showToast({
+        type: 'error',
+        title: t('বুকমার্ক আপডেট ব্যর্থ হয়েছে', 'Bookmark update failed'),
+        description: msg,
+      });
     } finally {
       setBookmarkingId(null);
     }
@@ -231,16 +243,23 @@ export function NoticesPanel({
       setNoticeImageUrl(compressed);
       showToast({
         type: 'info',
-        title: 'নোটিশের ছবি প্রস্তুত',
+        title: t('নোটিশের ছবি প্রস্তুত', 'Notice image ready'),
         description: file.name,
       });
     } catch (err) {
       const msg =
         err instanceof Error
           ? err.message
-          : 'ছবিটি প্রসেস করা যায়নি। পরিষ্কার JPG বা PNG ছবি দিন।';
+          : t(
+              'ছবিটি প্রসেস করা যায়নি। পরিষ্কার JPG বা PNG ছবি দিন।',
+              'Could not process image. Please use a clear JPG or PNG photo.',
+            );
       setError(msg);
-      showToast({ type: 'error', title: 'ছবি আপলোড ব্যর্থ', description: msg });
+      showToast({
+        type: 'error',
+        title: t('ছবি আপলোড ব্যর্থ', 'Image upload failed'),
+        description: msg,
+      });
     } finally {
       setCompressingImage(false);
       e.target.value = '';
@@ -253,9 +272,16 @@ export function NoticesPanel({
     const cleanContent = content.trim().slice(0, 10000);
     if (!cleanTitle) return;
     if (!cleanContent && !noticeImageUrl) {
-      const msg = 'নোটিশের বিবরণ লিখুন অথবা একটি নোটিশের ছবি সংযুক্ত করুন।';
+      const msg = t(
+        'নোটিশের বিবরণ লিখুন অথবা একটি নোটিশের ছবি সংযুক্ত করুন।',
+        'Please write notice details or attach a notice image.',
+      );
       setError(msg);
-      showToast({ type: 'error', title: 'তথ্য অসম্পূর্ণ', description: msg });
+      showToast({
+        type: 'error',
+        title: t('তথ্য অসম্পূর্ণ', 'Incomplete fields'),
+        description: msg,
+      });
       return;
     }
 
@@ -281,8 +307,8 @@ export function NoticesPanel({
 
       showToast({
         type: 'success',
-        title: 'নোটিশ প্রকাশিত হয়েছে',
-        description: `${category}${isUrgent ? ' (Urgent)' : ''} · ${cleanTitle}`,
+        title: t('নোটিশ প্রকাশিত হয়েছে', 'Notice published'),
+        description: `${localizeNoticeCategory(category, lang)}${isUrgent ? ` (${t('জরুরি', 'Urgent')})` : ''} · ${cleanTitle}`,
       });
       setTitle('');
       setContent('');
@@ -293,7 +319,11 @@ export function NoticesPanel({
     } catch (err) {
       const msg = formatFirebaseError(err);
       setError(msg);
-      showToast({ type: 'error', title: 'Publish failed', description: msg });
+      showToast({
+        type: 'error',
+        title: t('প্রকাশ ব্যর্থ হয়েছে', 'Publish failed'),
+        description: msg,
+      });
     } finally {
       setSubmitting(false);
     }
@@ -311,13 +341,17 @@ export function NoticesPanel({
       }
       showToast({
         type: 'info',
-        title: 'Notice deleted',
+        title: t('নোটিশ মুছে ফেলা হয়েছে', 'Notice deleted'),
         description: notice.title,
       });
     } catch (err) {
       const msg = formatFirebaseError(err);
       setError(msg);
-      showToast({ type: 'error', title: 'Delete failed', description: msg });
+      showToast({
+        type: 'error',
+        title: t('মুছতে ব্যর্থ হয়েছে', 'Delete failed'),
+        description: msg,
+      });
     } finally {
       setDeletingId(null);
     }
@@ -340,27 +374,37 @@ export function NoticesPanel({
         accessToken,
         notice.title,
         notice.content,
+        lang,
       );
       setSummaries((prev) => ({ ...prev, [notice.id]: summary }));
       showToast({
         type: 'success',
-        title: 'AI summary ready',
+        title: t('AI সারাংশ তৈরি হয়েছে', 'AI summary ready'),
         description: notice.title,
       });
     } catch (err) {
       const msg =
-        err instanceof Error ? err.message : 'Unable to summarize this notice.';
+        err instanceof Error
+          ? err.message
+          : t('নোটিশের সারাংশ তৈরি করা যায়নি।', 'Unable to summarize this notice.');
       setError(msg);
-      showToast({ type: 'error', title: 'Summarization failed', description: msg });
+      showToast({
+        type: 'error',
+        title: t('সারাংশ তৈরি ব্যর্থ হয়েছে', 'Summarization failed'),
+        description: msg,
+      });
     } finally {
       setSummarizingId(null);
     }
   }
 
   const filterTabs: Array<{ key: CategoryFilter; label: string }> = [
-    { key: 'All', label: 'All' },
-    { key: 'Bookmarked', label: 'Saved' },
-    ...NOTICE_CATEGORIES.map((c) => ({ key: c, label: c })),
+    { key: 'All', label: t('সব', 'All') },
+    { key: 'Bookmarked', label: t('সংরক্ষিত', 'Saved') },
+    ...NOTICE_CATEGORIES.map((c) => ({
+      key: c,
+      label: localizeNoticeCategory(c, lang),
+    })),
   ];
 
   const hasActiveFilter =
@@ -372,13 +416,17 @@ export function NoticesPanel({
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-slate-200/80">
         <div>
           <p className="text-xs font-medium text-slate-500">
-            {BSPI_INSTITUTE.shortName} · Official Circulars & Board Notices
+            {t(BSPI_INSTITUTE.shortName, BSPI_INSTITUTE.shortName)} ·{' '}
+            {t('অফিশিয়াল সার্কুলার ও বোর্ড নোটিশ', 'Official Circulars & Board Notices')}
           </p>
           <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-            Smart Notices Board
+            {t('স্মার্ট নোটিশ বোর্ড', 'Smart Notices Board')}
           </h1>
           <p className="mt-1.5 text-sm text-slate-600 max-w-2xl">
-            Browse categorized campus notices, bookmark important circulars, and verify live announcements directly on BSPI and BTEB portals.
+            {t(
+              'বিভাগ অনুযায়ী ক্যাম্পাস নোটিশ দেখুন, জরুরি সার্কুলার সংরক্ষণ করুন এবং সরাসরি BSPI ও BTEB ওয়েবসাইটে যাচাই করুন।',
+              'Browse categorized campus notices, bookmark important circulars, and verify live announcements directly on BSPI and BTEB portals.',
+            )}
           </p>
         </div>
 
@@ -389,7 +437,7 @@ export function NoticesPanel({
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white/95 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0"
           >
-            <span>BSPI Official Notices</span>
+            <span>{t('BSPI অফিশিয়াল নোটিশ', 'BSPI Official Notices')}</span>
             <ExternalLink className="w-3.5 h-3.5 text-slate-500" />
           </a>
 
@@ -399,7 +447,7 @@ export function NoticesPanel({
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white/95 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0"
           >
-            <span>BTEB Board Notices</span>
+            <span>{t('BTEB বোর্ড নোটিশ', 'BTEB Board Notices')}</span>
             <ExternalLink className="w-3.5 h-3.5 text-slate-500" />
           </a>
 
@@ -410,7 +458,7 @@ export function NoticesPanel({
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 text-white text-sm font-medium hover:bg-blue-800 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              New Notice
+              {t('নতুন নোটিশ', 'New Notice')}
             </button>
           )}
         </div>
@@ -456,10 +504,14 @@ export function NoticesPanel({
                 setSortMode((m) => (m === 'newest' ? 'urgent-first' : 'newest'))
               }
               className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
-              title="Toggle sort order"
+              title={t('ক্রম পরিবর্তন করুন', 'Toggle sort order')}
             >
               <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
-              <span>{sortMode === 'urgent-first' ? 'Urgent First' : 'Newest First'}</span>
+              <span>
+                {sortMode === 'urgent-first'
+                  ? t('জরুরি আগে', 'Urgent First')
+                  : t('সাম্প্রতিক আগে', 'Newest First')}
+              </span>
             </button>
 
             <button
@@ -476,7 +528,9 @@ export function NoticesPanel({
                   urgentOnly ? 'text-red-600' : 'text-slate-400'
                 }`}
               />
-              <span>Urgent ({urgentCount})</span>
+              <span>
+                {t('জরুরি', 'Urgent')} ({urgentCount})
+              </span>
             </button>
 
             <div className="relative flex-1 sm:w-64 sm:flex-initial min-w-[180px]">
@@ -485,7 +539,7 @@ export function NoticesPanel({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search title, exam, stipend..."
+                placeholder={t('শিরোনাম, পরীক্ষা বা উপবৃত্তি খুঁজুন...', 'Search title, exam, stipend...')}
                 className="w-full pl-9 pr-8 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700 transition-colors"
               />
               {searchQuery && (
@@ -493,7 +547,7 @@ export function NoticesPanel({
                   type="button"
                   onClick={() => setSearchQuery('')}
                   className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-slate-700 cursor-pointer"
-                  aria-label="Clear search"
+                  aria-label={t('সার্চ মুছুন', 'Clear search')}
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -523,13 +577,13 @@ export function NoticesPanel({
           >
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-slate-900">
-                Publish Official BSPI Notice
+                {t('অফিশিয়াল BSPI নোটিশ প্রকাশ করুন', 'Publish Official BSPI Notice')}
               </h2>
               <button
                 type="button"
                 onClick={() => setShowComposer(false)}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
-                aria-label="Close composer"
+                aria-label={t('বন্ধ করুন', 'Close composer')}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -541,7 +595,7 @@ export function NoticesPanel({
                   htmlFor="notice-title"
                   className="block text-sm font-medium text-slate-700 mb-1.5"
                 >
-                  Notice Title
+                  {t('নোটিশের শিরোনাম', 'Notice Title')}
                 </label>
                 <input
                   id="notice-title"
@@ -550,7 +604,10 @@ export function NoticesPanel({
                   maxLength={240}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g., BTEB 4th & 6th Semester Mid-Term Exam Schedule & Upobritti Form Notice"
+                  placeholder={t(
+                    'যেমন: BTEB ৪র্থ ও ৬ষ্ঠ সেমিস্টার মিড-টার্ম পরীক্ষা ও উপবৃত্তি বিজ্ঞপ্তি',
+                    'e.g., BTEB 4th & 6th Semester Mid-Term Exam Schedule & Upobritti Form Notice',
+                  )}
                   className="w-full px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                 />
               </div>
@@ -560,7 +617,7 @@ export function NoticesPanel({
                   htmlFor="notice-category"
                   className="block text-sm font-medium text-slate-700 mb-1.5"
                 >
-                  Category
+                  {t('ক্যাটাগরি', 'Category')}
                 </label>
                 <select
                   id="notice-category"
@@ -570,7 +627,7 @@ export function NoticesPanel({
                 >
                   {NOTICE_CATEGORIES.map((c) => (
                     <option key={c} value={c}>
-                      {c}
+                      {localizeNoticeCategory(c, lang)}
                     </option>
                   ))}
                 </select>
@@ -582,9 +639,12 @@ export function NoticesPanel({
                 htmlFor="notice-content"
                 className="block text-sm font-medium text-slate-700 mb-1.5"
               >
-                বিস্তারিত বিবরণ{' '}
+                {t('বিস্তারিত বিবরণ', 'Details')}{' '}
                 <span className="text-xs font-normal text-slate-500">
-                  (লিখে দিতে পারেন অথবা নিচে শুধু নোটিশের ছবিও শেয়ার করতে পারেন)
+                  {t(
+                    '(লিখে দিতে পারেন অথবা নিচে শুধু নোটিশের ছবিও শেয়ার করতে পারেন)',
+                    '(Write circular details or simply attach a notice photo below)',
+                  )}
                 </span>
               </label>
               <textarea
@@ -593,7 +653,10 @@ export function NoticesPanel({
                 maxLength={10000}
                 value={content}
                 onChange={(e) => setContent(e.target.value)}
-                placeholder="তারিখ, ডিপার্টমেন্ট, সেমিস্টার, শিফট ও নির্দেশনা লিখুন... (ছবি দিলে এটি ঐচ্ছিক)"
+                placeholder={t(
+                  'তারিখ, ডিপার্টমেন্ট, সেমিস্টার, শিফট ও নির্দেশনা লিখুন... (ছবি দিলে এটি ঐচ্ছিক)',
+                  'Enter dates, department, semester, shift, and instructions... (optional if attaching an image)',
+                )}
                 className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
               />
             </div>
@@ -605,10 +668,13 @@ export function NoticesPanel({
                   <ImageIcon className="w-5 h-5 text-blue-700 shrink-0" />
                   <div>
                     <p className="text-xs font-semibold text-slate-900">
-                      নোটিশের ছবি সংযুক্ত করুন (ঐচ্ছিক)
+                      {t('নোটিশের ছবি সংযুক্ত করুন (ঐচ্ছিক)', 'Attach Notice Image (Optional)')}
                     </p>
                     <p className="text-[11px] text-slate-500">
-                      প্রিন্টেড সার্কুলার বা জরুরি বিজ্ঞপ্তির পরিষ্কার ছবি (JPG, PNG, WebP) সরাসরি শেয়ার করুন
+                      {t(
+                        'প্রিন্টেড সার্কুলার বা জরুরি বিজ্ঞপ্তির পরিষ্কার ছবি (JPG, PNG, WebP) সরাসরি শেয়ার করুন',
+                        'Share a clear photo of a printed circular or urgent notice (JPG, PNG, WebP)',
+                      )}
                     </p>
                   </div>
                 </div>
@@ -618,10 +684,10 @@ export function NoticesPanel({
                     <Upload className="w-3.5 h-3.5 text-blue-700" />
                     <span>
                       {compressingImage
-                        ? 'প্রসেস হচ্ছে...'
+                        ? t('প্রসেস হচ্ছে...', 'Processing...')
                         : noticeImageUrl
-                          ? 'ছবি পরিবর্তন করুন'
-                          : 'ছবি নির্বাচন করুন'}
+                          ? t('ছবি পরিবর্তন করুন', 'Change Image')
+                          : t('ছবি নির্বাচন করুন', 'Choose Image')}
                     </span>
                     <input
                       type="file"
@@ -639,7 +705,7 @@ export function NoticesPanel({
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 text-xs font-medium text-red-700 hover:bg-red-100 cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
-                      <span>সরান</span>
+                      <span>{t('সরান', 'Remove')}</span>
                     </button>
                   )}
                 </div>
@@ -649,7 +715,7 @@ export function NoticesPanel({
                 <div className="mt-3 pt-3 border-t border-slate-200/80">
                   <img
                     src={noticeImageUrl}
-                    alt="সংযুক্ত নোটিশের প্রিভিউ"
+                    alt={t('সংযুক্ত নোটিশের প্রিভিউ', 'Attached notice preview')}
                     className="max-h-56 w-auto rounded-lg border border-slate-200 bg-white object-contain"
                   />
                 </div>
@@ -665,7 +731,10 @@ export function NoticesPanel({
                   className="w-4 h-4 rounded border-slate-300 text-red-600 focus:ring-red-600"
                 />
                 <span className="font-medium">
-                  Highlight as urgent / time-sensitive circular
+                  {t(
+                    'জরুরি / সময়-সংবেদনশীল বিজ্ঞপ্তি হিসেবে চিহ্নিত করুন',
+                    'Highlight as urgent / time-sensitive circular',
+                  )}
                 </span>
               </label>
 
@@ -675,14 +744,16 @@ export function NoticesPanel({
                   onClick={() => setShowComposer(false)}
                   className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
-                  Cancel
+                  {t('বাতিল', 'Cancel')}
                 </button>
                 <button
                   type="submit"
                   disabled={submitting || compressingImage}
                   className="px-4 py-2 rounded-lg bg-blue-700 text-white text-sm font-medium hover:bg-blue-800 disabled:opacity-50 active:scale-[0.98] transition-all duration-150 cursor-pointer"
                 >
-                  {submitting ? 'Publishing...' : 'Publish Notice'}
+                  {submitting
+                    ? t('প্রকাশ হচ্ছে...', 'Publishing...')
+                    : t('নোটিশ প্রকাশ করুন', 'Publish Notice')}
                 </button>
               </div>
             </div>
@@ -696,16 +767,30 @@ export function NoticesPanel({
       ) : filteredNotices.length === 0 ? (
         <div className="bg-white/90 backdrop-blur-md border border-slate-200/90 rounded-xl p-10 text-center">
           <p className="text-base font-semibold text-slate-900">
-            {hasActiveFilter ? 'No matching notices found' : 'No notices published yet'}
+            {hasActiveFilter
+              ? t('মিলে যায় এমন কোনো নোটিশ পাওয়া যায়নি', 'No matching notices found')
+              : t('এখনো কোনো নোটিশ প্রকাশ করা হয়নি', 'No notices published yet')}
           </p>
           <p className="mt-1.5 text-sm text-slate-500 max-w-md mx-auto">
             {selectedCategory === 'Bookmarked'
-              ? 'Bookmark important notices using the save icon to keep them handy here.'
+              ? t(
+                  'গুরুত্বপূর্ণ নোটিশগুলো সংরক্ষণ আইকনে ক্লিক করে এখানে সংরক্ষণ করে রাখুন।',
+                  'Bookmark important notices using the save icon to keep them handy here.',
+                )
               : hasActiveFilter
-                ? 'Try clearing your category or search filter to see all campus notices.'
+                ? t(
+                    'সব নোটিশ দেখতে ক্যাটাগরি বা সার্চ ফিল্টার রিসেট করুন।',
+                    'Try clearing your category or search filter to see all campus notices.',
+                  )
                 : canPublish
-                  ? 'Publish the first BSPI campus notice for students and instructors.'
-                  : 'Check back soon or open the official BSPI and BTEB notice archives above.'}
+                  ? t(
+                      'শিক্ষার্থী ও শিক্ষকদের জন্য প্রথম BSPI ক্যাম্পাস নোটিশ প্রকাশ করুন।',
+                      'Publish the first BSPI campus notice for students and instructors.',
+                    )
+                  : t(
+                      'শিগগিরই আবার দেখুন অথবা উপরের অফিশিয়াল BSPI ও BTEB নোটিশ পোর্টাল খুলুন।',
+                      'Check back soon or open the official BSPI and BTEB notice archives above.',
+                    )}
           </p>
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
             {hasActiveFilter && (
@@ -718,7 +803,7 @@ export function NoticesPanel({
                 }}
                 className="px-4 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
-                Reset Filters
+                {t('ফিল্টার রিসেট', 'Reset Filters')}
               </button>
             )}
             {canPublish && !showComposer && selectedCategory === 'All' && !searchQuery && (
@@ -727,7 +812,7 @@ export function NoticesPanel({
                 onClick={() => setShowComposer(true)}
                 className="px-4 py-2 rounded-lg bg-blue-700 text-white text-sm font-medium hover:bg-blue-800 cursor-pointer"
               >
-                Publish First Notice
+                {t('প্রথম নোটিশ প্রকাশ করুন', 'Publish First Notice')}
               </button>
             )}
           </div>
@@ -764,7 +849,7 @@ export function NoticesPanel({
                         <>
                           <span className="inline-flex items-center gap-1 font-semibold text-red-700">
                             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                            Urgent
+                            {t('জরুরি', 'Urgent')}
                           </span>
                           <span className="text-slate-300" aria-hidden="true">
                             ·
@@ -772,31 +857,36 @@ export function NoticesPanel({
                         </>
                       )}
                       <span className="font-semibold text-blue-800">
-                        {notice.category}
+                        {localizeNoticeCategory(notice.category, lang)}
                       </span>
                       <span className="text-slate-300" aria-hidden="true">
                         ·
                       </span>
                       <span className="text-slate-500">
-                        {notice.author_name || 'BSPI Administration'}
+                        {notice.author_name || t('BSPI প্রশাসন', 'BSPI Administration')}
                       </span>
                       <span className="text-slate-300" aria-hidden="true">
                         ·
                       </span>
                       <span className="text-slate-500">
-                        {notice.author_department || 'Campus Office'}
+                        {notice.author_department
+                          ? localizeDepartment(notice.author_department, lang)
+                          : t('ক্যাম্পাস অফিস', 'Campus Office')}
                       </span>
                       <span className="text-slate-300" aria-hidden="true">
                         ·
                       </span>
                       <span className="text-slate-500">
-                        {new Date(notice.created_at).toLocaleString('en-US', {
-                          month: 'short',
-                          day: 'numeric',
-                          year: 'numeric',
-                          hour: 'numeric',
-                          minute: '2-digit',
-                        })}
+                        {new Date(notice.created_at).toLocaleString(
+                          lang === 'bn' ? 'bn-BD' : 'en-US',
+                          {
+                            month: 'short',
+                            day: 'numeric',
+                            year: 'numeric',
+                            hour: 'numeric',
+                            minute: '2-digit',
+                          },
+                        )}
                       </span>
                     </div>
 
@@ -810,8 +900,8 @@ export function NoticesPanel({
                       type="button"
                       onClick={() => void handleCopyNotice(notice)}
                       className="p-2 rounded-lg border border-slate-200 bg-white text-slate-500 hover:text-slate-900 hover:border-slate-300 transition-all duration-150 active:scale-95 cursor-pointer"
-                      title="Copy notice text"
-                      aria-label="Copy notice text"
+                      title={t('নোটিশ কপি করুন', 'Copy notice text')}
+                      aria-label={t('নোটিশ কপি করুন', 'Copy notice text')}
                     >
                       {isCopied ? (
                         <Check className="w-4 h-4 text-emerald-700" />
@@ -829,8 +919,16 @@ export function NoticesPanel({
                           ? 'border-blue-300 bg-blue-50 text-blue-700'
                           : 'border-slate-200 bg-white text-slate-500 hover:text-blue-700 hover:border-blue-200'
                       }`}
-                      title={isBookmarked ? 'Remove bookmark' : 'Bookmark notice'}
-                      aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark notice'}
+                      title={
+                        isBookmarked
+                          ? t('সংরক্ষণ সরান', 'Remove bookmark')
+                          : t('নোটিশ সংরক্ষণ করুন', 'Bookmark notice')
+                      }
+                      aria-label={
+                        isBookmarked
+                          ? t('সংরক্ষণ সরান', 'Remove bookmark')
+                          : t('নোটিশ সংরক্ষণ করুন', 'Bookmark notice')
+                      }
                     >
                       <Bookmark
                         className={`w-4 h-4 ${isBookmarked ? 'fill-current' : ''}`}
@@ -846,10 +944,10 @@ export function NoticesPanel({
                       >
                         <Sparkles className="w-3.5 h-3.5 text-blue-700" />
                         {isSummarizing
-                          ? 'Summarizing...'
+                          ? t('তৈরি হচ্ছে...', 'Summarizing...')
                           : summary
-                            ? 'Hide AI Summary'
-                            : 'Summarize with AI'}
+                            ? t('AI সারাংশ লুকান', 'Hide AI Summary')
+                            : t('AI সারাংশ', 'Summarize with AI')}
                       </button>
                     )}
 
@@ -859,8 +957,8 @@ export function NoticesPanel({
                         onClick={() => void handleDeleteNotice(notice)}
                         disabled={deletingId === notice.id}
                         className="p-2 rounded-lg border border-slate-200 text-slate-500 hover:text-red-700 hover:border-red-200 hover:bg-red-50 transition-all duration-150 active:scale-95 cursor-pointer disabled:opacity-50"
-                        title="Delete notice"
-                        aria-label="Delete notice"
+                        title={t('নোটিশ মুছুন', 'Delete notice')}
+                        aria-label={t('নোটিশ মুছুন', 'Delete notice')}
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -887,7 +985,9 @@ export function NoticesPanel({
                     }
                     className="mt-2 text-xs font-semibold text-blue-700 hover:text-blue-800 cursor-pointer"
                   >
-                    {isExpanded ? 'Show less' : 'Read full circular'}
+                    {isExpanded
+                      ? t('সংক্ষেপে দেখুন', 'Show less')
+                      : t('সম্পূর্ণ নোটিশ পড়ুন', 'Read full circular')}
                   </button>
                 )}
 
@@ -902,7 +1002,7 @@ export function NoticesPanel({
                         })
                       }
                       className="group relative block overflow-hidden rounded-xl border border-slate-200 bg-slate-50 hover:border-blue-300 transition-colors cursor-zoom-in"
-                      title="বড় করে দেখতে ক্লিক করুন"
+                      title={t('বড় করে দেখতে ক্লিক করুন', 'Click to enlarge')}
                     >
                       <img
                         src={safeNoticeImage}
@@ -910,7 +1010,10 @@ export function NoticesPanel({
                         className="max-h-96 w-auto max-w-full object-contain"
                       />
                       <span className="mt-1.5 block px-3 pb-2 text-left text-[11px] font-medium text-slate-500 group-hover:text-blue-700">
-                        বড় করে দেখতে ও ডাউনলোড করতে ছবিতে ক্লিক করুন
+                        {t(
+                          'বড় করে দেখতে ও ডাউনলোড করতে ছবিতে ক্লিক করুন',
+                          'Click image to enlarge and download',
+                        )}
                       </span>
                     </button>
                   </div>
@@ -927,7 +1030,7 @@ export function NoticesPanel({
                     >
                       <div className="flex items-center gap-2 text-xs font-semibold text-blue-800 mb-2">
                         <Sparkles className="w-3.5 h-3.5" />
-                        <span>AI Summary</span>
+                        <span>{t('AI সারাংশ', 'AI Summary')}</span>
                       </div>
                       <p className="text-sm font-medium text-slate-900 leading-relaxed">
                         {summary.summary}
@@ -936,7 +1039,7 @@ export function NoticesPanel({
                       {summary.keyPoints.length > 0 && (
                         <div className="mt-3">
                           <p className="text-xs font-semibold text-slate-700 mb-1.5">
-                            Key Points
+                            {t('মূল পয়েন্টসমূহ', 'Key Points')}
                           </p>
                           <ul className="list-disc pl-5 space-y-1 text-sm text-slate-700">
                             {summary.keyPoints.map((point, index) => (
@@ -949,7 +1052,7 @@ export function NoticesPanel({
                       {summary.actionItems.length > 0 && (
                         <div className="mt-3">
                           <p className="text-xs font-semibold text-slate-700 mb-1.5">
-                            Deadlines & Action Items
+                            {t('সময়সীমা ও করণীয়', 'Deadlines & Action Items')}
                           </p>
                           <ul className="space-y-1 text-sm text-slate-800">
                             {summary.actionItems.map((action, index) => (
@@ -998,13 +1101,13 @@ export function NoticesPanel({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    <span>ডাউনলোড</span>
+                    <span>{t('ডাউনলোড', 'Download')}</span>
                   </a>
                   <button
                     type="button"
                     onClick={() => setLightboxNotice(null)}
                     className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
-                    aria-label="Close image preview"
+                    aria-label={t('ছবির প্রিভিউ বন্ধ করুন', 'Close image preview')}
                   >
                     <X className="w-4 h-4" />
                   </button>

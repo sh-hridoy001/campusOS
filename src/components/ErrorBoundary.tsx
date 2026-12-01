@@ -16,7 +16,13 @@ export class ErrorBoundary extends React.Component<
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    let displayMessage = error.message || 'একটি অপ্রত্যাশিত ত্রুটি ঘটেছে।';
+    const isEn =
+      typeof document !== 'undefined' && document.documentElement.lang === 'en';
+    let displayMessage =
+      error.message ||
+      (isEn
+        ? 'An unexpected error occurred.'
+        : 'একটি অপ্রত্যাশিত ত্রুটি ঘটেছে।');
     try {
       const parsed = JSON.parse(displayMessage) as {
         error?: string;
@@ -34,6 +40,17 @@ export class ErrorBoundary extends React.Component<
 
   render() {
     if (this.state.hasError) {
+      let isEn = false;
+      try {
+        isEn =
+          (typeof document !== 'undefined' &&
+            document.documentElement.lang === 'en') ||
+          (typeof window !== 'undefined' &&
+            window.localStorage?.getItem('campusos_lang') === 'en');
+      } catch {
+        isEn = false;
+      }
+
       return (
         <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
           <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-6 space-y-4">
@@ -41,7 +58,7 @@ export class ErrorBoundary extends React.Component<
               <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
               <div>
                 <h1 className="text-base font-bold text-slate-900">
-                  কিছু একটা সমস্যা হয়েছে
+                  {isEn ? 'Something went wrong' : 'কিছু একটা সমস্যা হয়েছে'}
                 </h1>
                 <p className="mt-1 text-sm text-slate-600 leading-relaxed">
                   {this.state.message}
@@ -54,7 +71,7 @@ export class ErrorBoundary extends React.Component<
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 text-white text-sm font-medium hover:bg-blue-800 cursor-pointer"
             >
               <RotateCcw className="w-4 h-4" />
-              পুনরায় লোড করুন
+              {isEn ? 'Reload App' : 'পুনরায় লোড করুন'}
             </button>
           </div>
         </div>

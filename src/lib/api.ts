@@ -48,10 +48,11 @@ export async function summarizeNoticeWithAI(
   token: string,
   title: string,
   content: string,
+  preferredLanguage?: 'bn' | 'en',
 ): Promise<NoticeSummary> {
   return apiRequest<NoticeSummary>('/api/ai/summarize', token, {
     method: 'POST',
-    body: JSON.stringify({ title, content }),
+    body: JSON.stringify({ title, content, preferredLanguage }),
   });
 }
 
@@ -62,6 +63,7 @@ export async function sendCampusChatMessage(
     profile: UserProfile;
     notices: Notice[];
     routines: ClassRoutine[];
+    preferredLanguage?: 'bn' | 'en';
   },
 ): Promise<{ reply: string }> {
   return apiRequest<{ reply: string }>('/api/ai/chat', token, {
@@ -210,6 +212,27 @@ export async function claimPendingRole(
   });
 }
 
+export interface ExtractedPortraitBox {
+  ymin: number;
+  xmin: number;
+  ymax: number;
+  xmax: number;
+}
+
+export interface ExtractedFacultyItem extends Record<string, unknown> {
+  full_name?: string;
+  designation?: string;
+  department?: string;
+  shift?: string;
+  is_guest_teacher?: boolean;
+  contact_phone?: string;
+  contact_email?: string;
+  qualification?: string;
+  subjects?: string;
+  photo_box?: ExtractedPortraitBox;
+  photo_url?: string;
+}
+
 export interface ExtractedSheetResponse {
   detectedKind: 'students' | 'faculty';
   headerDepartment: string;
@@ -217,7 +240,7 @@ export interface ExtractedSheetResponse {
   headerSemester: string;
   headerSession: string;
   students: Array<Record<string, unknown>>;
-  faculty: Array<Record<string, unknown>>;
+  faculty: ExtractedFacultyItem[];
 }
 
 export async function extractSheetFromImage(

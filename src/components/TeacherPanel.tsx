@@ -43,6 +43,14 @@ import {
 } from '../types';
 import { AvatarBadge, type SelectedBioTarget } from './BioDataModal';
 import { useToast } from './ToastProvider';
+import {
+  localizeDepartment,
+  localizeNoticeCategory,
+  localizeSemester,
+  localizeShift,
+  localizeWeekday,
+  useLanguage,
+} from '../lib/i18n';
 
 interface TeacherPanelProps {
   profile: UserProfile;
@@ -54,41 +62,6 @@ interface TeacherPanelProps {
   onSelectBioTarget?: (target: SelectedBioTarget) => void;
 }
 
-const WEEKDAY_BN: Record<string, string> = {
-  Sunday: 'রবিবার',
-  Monday: 'সোমবার',
-  Tuesday: 'মঙ্গলবার',
-  Wednesday: 'বুধবার',
-  Thursday: 'বৃহস্পতিবার',
-  Friday: 'শুক্রবার',
-  Saturday: 'শনিবার',
-};
-
-const SEMESTER_BN: Record<SemesterType, string> = {
-  '1st Semester': '১ম সেমিস্টার',
-  '2nd Semester': '২য় সেমিস্টার',
-  '3rd Semester': '৩য় সেমিস্টার',
-  '4th Semester': '৪র্থ সেমিস্টার',
-  '5th Semester': '৫ম সেমিস্টার',
-  '6th Semester': '৬ষ্ঠ সেমিস্টার',
-  '7th Semester': '৭ম সেমিস্টার',
-  '8th Semester': '৮ম সেমিস্টার',
-};
-
-const SHIFT_BN: Record<string, string> = {
-  '1st Shift': '১ম শিফট',
-  '2nd Shift': '২য় শিফট',
-  'Both Shifts': 'উভয় শিফট (১ম ও ২য়)',
-};
-
-const CATEGORY_BN: Record<NoticeCategory, string> = {
-  Academic: 'একাডেমিক',
-  Exam: 'পরীক্ষা',
-  Admission: 'ভর্তি',
-  'Stipend/Upobritti': 'উপবৃত্তি',
-  General: 'সাধারণ',
-};
-
 export function TeacherPanel({
   profile,
   facultyRecord,
@@ -99,6 +72,7 @@ export function TeacherPanel({
   onSelectBioTarget,
 }: TeacherPanelProps) {
   const { showToast } = useToast();
+  const { lang, t } = useLanguage();
   const effectiveShift = facultyRecord?.shift ?? profile.shift;
   const isSingleShiftTeacher =
     effectiveShift === '1st Shift' || effectiveShift === '2nd Shift';
@@ -125,8 +99,8 @@ export function TeacherPanel({
     facultyRecord?.department || profile.department,
   );
   const teacherShiftLabel = effectiveShift
-    ? (SHIFT_BN[effectiveShift] ?? effectiveShift)
-    : 'সকল শিফট';
+    ? localizeShift(effectiveShift, lang)
+    : t('সকল শিফট', 'All Shifts');
 
   const now = useMemo(() => new Date(), []);
   const todayEn = useMemo(
@@ -265,16 +239,23 @@ export function TeacherPanel({
       setNoticeImageUrl(compressed);
       showToast({
         type: 'info',
-        title: 'নোটিশের ছবি সংযুক্ত হয়েছে',
+        title: t('নোটিশের ছবি সংযুক্ত হয়েছে', 'Notice image attached'),
         description: file.name,
       });
     } catch (err) {
       const msg =
         err instanceof Error
           ? err.message
-          : 'ছবিটি প্রসেস করা যায়নি। পরিষ্কার JPG বা PNG ছবি দিন।';
+          : t(
+              'ছবিটি প্রসেস করা যায়নি। পরিষ্কার JPG বা PNG ছবি দিন।',
+              'Could not process image. Upload a clear JPG or PNG.',
+            );
       setError(msg);
-      showToast({ type: 'error', title: 'ছবি আপলোড ব্যর্থ', description: msg });
+      showToast({
+        type: 'error',
+        title: t('ছবি আপলোড ব্যর্থ', 'Image upload failed'),
+        description: msg,
+      });
     } finally {
       setCompressingNoticeImage(false);
       e.target.value = '';
@@ -287,9 +268,16 @@ export function TeacherPanel({
     const cleanContent = noticeContent.trim().slice(0, 10000);
     if (!cleanTitle) return;
     if (!cleanContent && !noticeImageUrl) {
-      const msg = 'বিস্তারিত বিবরণ লিখুন অথবা একটি নোটিশের ছবি সংযুক্ত করুন।';
+      const msg = t(
+        'বিস্তারিত বিবরণ লিখুন অথবা একটি নোটিশের ছবি সংযুক্ত করুন।',
+        'Write notice details or attach a notice image.',
+      );
       setError(msg);
-      showToast({ type: 'error', title: 'তথ্য অসম্পূর্ণ', description: msg });
+      showToast({
+        type: 'error',
+        title: t('তথ্য অসম্পূর্ণ', 'Incomplete notice'),
+        description: msg,
+      });
       return;
     }
 
@@ -315,7 +303,7 @@ export function TeacherPanel({
 
       showToast({
         type: 'success',
-        title: 'ডিপার্টমেন্টাল নোটিশ প্রকাশিত হয়েছে',
+        title: t('ডিপার্টমেন্টাল নোটিশ প্রকাশিত হয়েছে', 'Department notice published'),
         description: cleanTitle,
       });
       setNoticeTitle('');
@@ -328,7 +316,7 @@ export function TeacherPanel({
       setError(msg);
       showToast({
         type: 'error',
-        title: 'নোটিশ প্রকাশ ব্যর্থ হয়েছে',
+        title: t('নোটিশ প্রকাশ ব্যর্থ হয়েছে', 'Publish notice failed'),
         description: msg,
       });
     } finally {
@@ -351,13 +339,17 @@ export function TeacherPanel({
       }
       showToast({
         type: 'info',
-        title: 'নোটিশ মুছে ফেলা হয়েছে',
+        title: t('নোটিশ মুছে ফেলা হয়েছে', 'Notice deleted'),
         description: notice.title,
       });
     } catch (err) {
       const msg = formatFirebaseError(err);
       setError(msg);
-      showToast({ type: 'error', title: 'মুছতে ব্যর্থ হয়েছে', description: msg });
+      showToast({
+        type: 'error',
+        title: t('মুছতে ব্যর্থ হয়েছে', 'Delete failed'),
+        description: msg,
+      });
     } finally {
       setDeletingNoticeId(null);
     }
@@ -369,15 +361,23 @@ export function TeacherPanel({
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-6 border-b border-slate-200/80">
         <div className="min-w-0 flex-1">
           <p className="text-xs font-medium text-slate-500">
-            শিক্ষক প্যানেল
-            {facultyRecord?.is_guest_teacher ? ' (অতিথি শিক্ষক)' : ''} ·{' '}
-            {normalizedTeacherDept} · {teacherShiftLabel}
+            {t('শিক্ষক প্যানেল', 'Teacher Panel')}
+            {facultyRecord?.is_guest_teacher
+              ? ` (${t('অতিথি শিক্ষক', 'Guest Faculty')})`
+              : ''}{' '}
+            · {localizeDepartment(normalizedTeacherDept, lang)} · {teacherShiftLabel}
           </p>
           <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-            শিক্ষক ওয়ার্কস্পেস — {profile.full_name}
+            {t(
+              `শিক্ষক ওয়ার্কস্পেস — ${profile.full_name}`,
+              `Faculty Workspace — ${profile.full_name}`,
+            )}
           </h1>
           <p className="mt-1.5 text-sm text-slate-600 max-w-2xl">
-            আপনার নির্ধারিত ক্লাস শিডিউল, ডিপার্টমেন্টাল নোটিশ প্রকাশ এবং আপনার ডিপার্টমেন্ট ও শিফটের শিক্ষার্থীদের পরিসংখ্যান পরিচালনা করুন।
+            {t(
+              'আপনার নির্ধারিত ক্লাস শিডিউল, ডিপার্টমেন্টাল নোটিশ প্রকাশ এবং আপনার ডিপার্টমেন্ট ও শিফটের শিক্ষার্থীদের পরিসংখ্যান পরিচালনা করুন।',
+              'Manage your assigned class schedule, publish department notices, and view student rosters for your department and shift.',
+            )}
           </p>
         </div>
 
@@ -388,7 +388,7 @@ export function TeacherPanel({
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <CalendarDays className="w-3.5 h-3.5 text-blue-700" />
-            <span>পূর্ণ ক্লাস রুটিন</span>
+            <span>{t('পূর্ণ ক্লাস রুটিন', 'Full Class Routine')}</span>
           </button>
           <button
             type="button"
@@ -396,7 +396,7 @@ export function TeacherPanel({
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Users className="w-3.5 h-3.5 text-blue-700" />
-            <span>শিক্ষার্থী ডিরেক্টরি</span>
+            <span>{t('শিক্ষার্থী ডিরেক্টরি', 'Student Directory')}</span>
           </button>
         </div>
       </div>
@@ -411,17 +411,21 @@ export function TeacherPanel({
       {/* Teacher Metrics Strip */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white/95 border border-slate-200/90 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500">ডিপার্টমেন্ট শিক্ষার্থী</p>
+          <p className="text-xs font-medium text-slate-500">
+            {t('ডিপার্টমেন্ট শিক্ষার্থী', 'Department Students')}
+          </p>
           <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
             {departmentStudents.length}
           </p>
           <p className="mt-1 text-xs text-slate-500 truncate">
-            {normalizedTeacherDept}
+            {localizeDepartment(normalizedTeacherDept, lang)}
           </p>
         </div>
 
         <div className="bg-white/95 border border-slate-200/90 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500">আমার শিফটের শিক্ষার্থী</p>
+          <p className="text-xs font-medium text-slate-500">
+            {t('আমার শিফটের শিক্ষার্থী', 'My Shift Students')}
+          </p>
           <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
             {myShiftStudentsCount}
           </p>
@@ -429,21 +433,27 @@ export function TeacherPanel({
         </div>
 
         <div className="bg-white/95 border border-slate-200/90 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500">আজকের নির্ধারিত ক্লাস</p>
+          <p className="text-xs font-medium text-slate-500">
+            {t('আজকের নির্ধারিত ক্লাস', "Today's Scheduled Classes")}
+          </p>
           <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
             {todaysTeacherClassCount}
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            {WEEKDAY_BN[todayEn] ?? todayEn}
+            {localizeWeekday(todayEn, lang)}
           </p>
         </div>
 
         <div className="bg-white/95 border border-slate-200/90 rounded-xl p-5">
-          <p className="text-xs font-medium text-slate-500">আমার প্রকাশিত নোটিশ</p>
+          <p className="text-xs font-medium text-slate-500">
+            {t('আমার প্রকাশিত নোটিশ', 'My Published Notices')}
+          </p>
           <p className="mt-2 text-2xl font-bold text-slate-900 tabular-nums">
             {myPostedNotices.length}
           </p>
-          <p className="mt-1 text-xs text-slate-500">ডিপার্টমেন্টাল ঘোষণা</p>
+          <p className="mt-1 text-xs text-slate-500">
+            {t('ডিপার্টমেন্টাল ঘোষণা', 'Department announcements')}
+          </p>
         </div>
       </section>
 
@@ -455,10 +465,13 @@ export function TeacherPanel({
             <div>
               <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <Clock className="w-4 h-4 text-blue-700 shrink-0" />
-                <span>আমার ক্লাস শিডিউল</span>
+                <span>{t('আমার ক্লাস শিডিউল', 'My Class Schedule')}</span>
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                আপনার নাম ও ডিপার্টমেন্ট অনুযায়ী সাপ্তাহিক ক্লাস তালিকা
+                {t(
+                  'আপনার নাম ও ডিপার্টমেন্ট অনুযায়ী সাপ্তাহিক ক্লাস তালিকা',
+                  'Weekly timetable by your name and department',
+                )}
               </p>
             </div>
 
@@ -472,7 +485,7 @@ export function TeacherPanel({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                শুধু আমার ক্লাস
+                {t('শুধু আমার ক্লাস', 'My Classes Only')}
               </button>
               <button
                 type="button"
@@ -483,7 +496,7 @@ export function TeacherPanel({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                পুরো ডিপার্টমেন্ট
+                {t('পুরো ডিপার্টমেন্ট', 'Whole Department')}
               </button>
             </div>
           </div>
@@ -492,11 +505,20 @@ export function TeacherPanel({
             <div className="p-8 text-center">
               <p className="text-sm font-semibold text-slate-800">
                 {routineScope === 'mine'
-                  ? 'আপনার নামে এখনো কোনো ক্লাস রুটিন যুক্ত নেই'
-                  : 'এই ডিপার্টমেন্টে এখনো কোনো ক্লাস রুটিন যুক্ত নেই'}
+                  ? t(
+                      'আপনার নামে এখনো কোনো ক্লাস রুটিন যুক্ত নেই',
+                      'No class routines assigned under your name yet',
+                    )
+                  : t(
+                      'এই ডিপার্টমেন্টে এখনো কোনো ক্লাস রুটিন যুক্ত নেই',
+                      'No class routines posted for this department yet',
+                    )}
               </p>
               <p className="mt-1 text-xs text-slate-500 leading-relaxed">
-                ক্লাস রুটিন সেকশন থেকে নতুন ক্লাস স্লট যোগ করতে পারেন অথবা "পুরো ডিপার্টমেন্ট" ট্যাব দেখুন।
+                {t(
+                  'ক্লাস রুটিন সেকশন থেকে নতুন ক্লাস স্লট যোগ করতে পারেন অথবা "পুরো ডিপার্টমেন্ট" ট্যাব দেখুন।',
+                  'Add new class slots from Class Routines or switch to the Whole Department tab.',
+                )}
               </p>
               <button
                 type="button"
@@ -504,7 +526,7 @@ export function TeacherPanel({
                 className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>ক্লাস রুটিন ম্যানেজারে যান</span>
+                <span>{t('ক্লাস রুটিন ম্যানেজারে যান', 'Open Routine Manager')}</span>
               </button>
             </div>
           ) : (
@@ -523,16 +545,16 @@ export function TeacherPanel({
                   <div className="min-w-0">
                     <p className="text-xs font-medium text-slate-500 tabular-nums">
                       <span className="font-semibold text-slate-800">
-                        {WEEKDAY_BN[slot.day] ?? slot.day}
+                        {localizeWeekday(slot.day, lang)}
                       </span>{' '}
-                      · {SHIFT_BN[slot.shift] ?? slot.shift} ·{' '}
-                      {SEMESTER_BN[slot.semester] ?? slot.semester}
+                      · {localizeShift(slot.shift, lang)} ·{' '}
+                      {localizeSemester(slot.semester, lang)}
                     </p>
                     <p className="mt-0.5 text-sm font-semibold text-slate-900 truncate">
                       {slot.subject}
                     </p>
                     <p className="text-xs text-slate-500 truncate mt-0.5">
-                      শিক্ষক: {slot.teacher_name}
+                      {t('শিক্ষক:', 'Instructor:')} {slot.teacher_name}
                     </p>
                   </div>
                   <div className="text-right shrink-0">
@@ -540,7 +562,7 @@ export function TeacherPanel({
                       {slot.time_slot}
                     </p>
                     <p className="font-mono text-xs text-slate-500 mt-0.5">
-                      রুম {slot.room}
+                      {t('রুম', 'Room')} {slot.room}
                     </p>
                   </div>
                 </div>
@@ -559,10 +581,13 @@ export function TeacherPanel({
               <div>
                 <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                   <Megaphone className="w-4 h-4 text-blue-700 shrink-0" />
-                  <span>ডিপার্টমেন্টাল নোটিশ পোস্ট করুন</span>
+                  <span>
+                    {t('ডিপার্টমেন্টাল নোটিশ পোস্ট করুন', 'Post Department Notice')}
+                  </span>
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  বিভাগ: {normalizedTeacherDept}
+                  {t('বিভাগ:', 'Department:')}{' '}
+                  {localizeDepartment(normalizedTeacherDept, lang)}
                 </p>
               </div>
             </div>
@@ -573,7 +598,7 @@ export function TeacherPanel({
                   htmlFor="teacher-notice-title"
                   className="block text-xs font-medium text-slate-700 mb-1"
                 >
-                  নোটিশের শিরোনাম
+                  {t('নোটিশের শিরোনাম', 'Notice Title')}
                 </label>
                 <input
                   id="teacher-notice-title"
@@ -582,7 +607,10 @@ export function TeacherPanel({
                   maxLength={240}
                   value={noticeTitle}
                   onChange={(e) => setNoticeTitle(e.target.value)}
-                  placeholder="যেমন: ৪র্থ সেমিস্টার ল্যাব রিপোর্ট জমা সংক্রান্ত বিজ্ঞপ্তি"
+                  placeholder={t(
+                    'যেমন: ৪র্থ সেমিস্টার ল্যাব রিপোর্ট জমা সংক্রান্ত বিজ্ঞপ্তি',
+                    'e.g., 4th Semester Lab Report Submission Notice',
+                  )}
                   className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                 />
               </div>
@@ -592,7 +620,7 @@ export function TeacherPanel({
                   htmlFor="teacher-notice-cat"
                   className="block text-xs font-medium text-slate-700 mb-1"
                 >
-                  ধরন
+                  {t('ধরন', 'Category')}
                 </label>
                 <select
                   id="teacher-notice-cat"
@@ -604,7 +632,7 @@ export function TeacherPanel({
                 >
                   {NOTICE_CATEGORIES.map((c) => (
                     <option key={c} value={c}>
-                      {CATEGORY_BN[c] ?? c}
+                      {localizeNoticeCategory(c, lang)}
                     </option>
                   ))}
                 </select>
@@ -616,9 +644,12 @@ export function TeacherPanel({
                 htmlFor="teacher-notice-body"
                 className="block text-xs font-medium text-slate-700 mb-1"
               >
-                বিস্তারিত বিবরণ{' '}
+                {t('বিস্তারিত বিবরণ', 'Details')}{' '}
                 <span className="font-normal text-slate-500">
-                  (লিখে দিতে পারেন অথবা নিচে ছবি যুক্ত করতে পারেন)
+                  {t(
+                    '(লিখে দিতে পারেন অথবা নিচে ছবি যুক্ত করতে পারেন)',
+                    '(write text or attach a notice image below)',
+                  )}
                 </span>
               </label>
               <textarea
@@ -627,7 +658,10 @@ export function TeacherPanel({
                 maxLength={10000}
                 value={noticeContent}
                 onChange={(e) => setNoticeContent(e.target.value)}
-                placeholder="নির্দিষ্ট সেমিস্টার, শিফট, তারিখ ও প্রয়োজনীয় নির্দেশনা লিখুন..."
+                placeholder={t(
+                  'নির্দিষ্ট সেমিস্টার, শিফট, তারিখ ও প্রয়োজনীয় নির্দেশনা লিখুন...',
+                  'Specify semester, shift, dates, and instructions...',
+                )}
                 className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
               />
             </div>
@@ -637,8 +671,11 @@ export function TeacherPanel({
                 <ImageIcon className="w-4 h-4 text-blue-700 shrink-0" />
                 <span className="text-xs font-medium text-slate-700">
                   {noticeImageUrl
-                    ? 'নোটিশের ছবি সংযুক্ত রয়েছে'
-                    : 'নোটিশের ছবি শেয়ার করতে চাইলে যুক্ত করুন (ঐচ্ছিক)'}
+                    ? t('নোটিশের ছবি সংযুক্ত রয়েছে', 'Notice image attached')
+                    : t(
+                        'নোটিশের ছবি শেয়ার করতে চাইলে যুক্ত করুন (ঐচ্ছিক)',
+                        'Attach an optional notice image',
+                      )}
                 </span>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -646,10 +683,10 @@ export function TeacherPanel({
                   <Upload className="w-3.5 h-3.5 text-blue-700" />
                   <span>
                     {compressingNoticeImage
-                      ? 'প্রসেস হচ্ছে...'
+                      ? t('প্রসেস হচ্ছে...', 'Processing...')
                       : noticeImageUrl
-                        ? 'ছবি বদলান'
-                        : 'ছবি দিন'}
+                        ? t('ছবি বদলান', 'Replace Image')
+                        : t('ছবি দিন', 'Add Image')}
                   </span>
                   <input
                     type="file"
@@ -664,7 +701,7 @@ export function TeacherPanel({
                     type="button"
                     onClick={() => setNoticeImageUrl('')}
                     className="p-1.5 rounded-lg border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 cursor-pointer"
-                    aria-label="ছবি সরান"
+                    aria-label={t('ছবি সরান', 'Remove image')}
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -675,7 +712,7 @@ export function TeacherPanel({
             {noticeImageUrl && (
               <img
                 src={noticeImageUrl}
-                alt="নোটিশ ছবির প্রিভিউ"
+                alt={t('নোটিশ ছবির প্রিভিউ', 'Notice image preview')}
                 className="max-h-48 w-auto rounded-lg border border-slate-200 bg-slate-50 object-contain"
               />
             )}
@@ -688,7 +725,9 @@ export function TeacherPanel({
                   onChange={(e) => setNoticeUrgent(e.target.checked)}
                   className="w-4 h-4 rounded border-slate-300 text-red-600"
                 />
-                <span>জরুরি নোটিশ হিসেবে হাইলাইট করুন</span>
+                <span>
+                  {t('জরুরি নোটিশ হিসেবে হাইলাইট করুন', 'Mark as urgent notice')}
+                </span>
               </label>
 
               <button
@@ -696,7 +735,9 @@ export function TeacherPanel({
                 disabled={postingNotice || compressingNoticeImage}
                 className="px-4 py-2 rounded-lg bg-blue-700 text-white text-xs sm:text-sm font-semibold hover:bg-blue-800 disabled:opacity-50 active:scale-[0.98] transition-all cursor-pointer"
               >
-                {postingNotice ? 'প্রকাশ হচ্ছে...' : 'নোটিশ প্রকাশ করুন'}
+                {postingNotice
+                  ? t('প্রকাশ হচ্ছে...', 'Publishing...')
+                  : t('নোটিশ প্রকাশ করুন', 'Publish Notice')}
               </button>
             </div>
           </form>
@@ -705,14 +746,17 @@ export function TeacherPanel({
             <div className="bg-white/95 border border-slate-200/90 rounded-xl overflow-hidden">
               <div className="px-5 py-3.5 border-b border-slate-200/80 flex items-center justify-between">
                 <h3 className="text-sm font-bold text-slate-900">
-                  আমার প্রকাশিত সাম্প্রতিক নোটিশ ({myPostedNotices.length})
+                  {t(
+                    `আমার প্রকাশিত সাম্প্রতিক নোটিশ (${myPostedNotices.length})`,
+                    `My Recent Notices (${myPostedNotices.length})`,
+                  )}
                 </h3>
                 <button
                   type="button"
                   onClick={() => onNavigate('notices')}
                   className="text-xs font-semibold text-blue-700 hover:text-blue-800 cursor-pointer"
                 >
-                  সব দেখুন
+                  {t('সব দেখুন', 'View All')}
                 </button>
               </div>
               <div className="divide-y divide-slate-200/80 max-h-60 overflow-y-auto">
@@ -723,8 +767,8 @@ export function TeacherPanel({
                   >
                     <div className="min-w-0">
                       <p className="text-xs text-slate-500">
-                        {CATEGORY_BN[n.category] ?? n.category}
-                        {n.is_urgent ? ' · জরুরি' : ''}
+                        {localizeNoticeCategory(n.category, lang)}
+                        {n.is_urgent ? ` · ${t('জরুরি', 'Urgent')}` : ''}
                       </p>
                       <p className="text-sm font-semibold text-slate-900 truncate mt-0.5">
                         {n.title}
@@ -735,7 +779,7 @@ export function TeacherPanel({
                       onClick={() => void handleDeleteOwnNotice(n)}
                       disabled={deletingNoticeId === n.id}
                       className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-red-700 hover:border-red-200 hover:bg-red-50 shrink-0 cursor-pointer disabled:opacity-50"
-                      aria-label="নোটিশ মুছুন"
+                      aria-label={t('নোটিশ মুছুন', 'Delete notice')}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -753,10 +797,14 @@ export function TeacherPanel({
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-slate-900">
-                {normalizedTeacherDept} — শিক্ষার্থী পরিসংখ্যান ও তালিকা
+                {localizeDepartment(normalizedTeacherDept, lang)} —{' '}
+                {t('শিক্ষার্থী পরিসংখ্যান ও তালিকা', 'Student Stats & Roster')}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                আপনার ডিপার্টমেন্ট ও শিফটের সেমিস্টারভিত্তিক শিক্ষার্থী সংখ্যা ও রোল তালিকা
+                {t(
+                  'আপনার ডিপার্টমেন্ট ও শিফটের সেমিস্টারভিত্তিক শিক্ষার্থী সংখ্যা ও রোল তালিকা',
+                  'Semester-wise student counts and roll list for your department and shift',
+                )}
               </p>
             </div>
 
@@ -771,7 +819,7 @@ export function TeacherPanel({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  শুধু {teacherShiftLabel}
+                  {t(`শুধু ${teacherShiftLabel}`, `${teacherShiftLabel} Only`)}
                 </button>
                 <button
                   type="button"
@@ -782,7 +830,7 @@ export function TeacherPanel({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  উভয় শিফট
+                  {t('উভয় শিফট', 'Both Shifts')}
                 </button>
               </div>
             )}
@@ -807,10 +855,10 @@ export function TeacherPanel({
                   }`}
                 >
                   <p className="text-[11px] font-medium truncate">
-                    {SEMESTER_BN[sem]}
+                    {localizeSemester(sem, lang)}
                   </p>
                   <p className="text-sm font-bold text-slate-900 mt-0.5">
-                    {count} জন
+                    {t(`${count} জন`, `${count}`)}
                   </p>
                 </button>
               );
@@ -825,7 +873,10 @@ export function TeacherPanel({
                 type="text"
                 value={studentSearch}
                 onChange={(e) => setStudentSearch(e.target.value)}
-                placeholder="রোল, নাম বা ব্যাচ খুঁজুন..."
+                placeholder={t(
+                  'রোল, নাম বা ব্যাচ খুঁজুন...',
+                  'Search roll, name, or batch...',
+                )}
                 className="w-full pl-8 pr-8 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
               />
               {studentSearch && (
@@ -833,7 +884,7 @@ export function TeacherPanel({
                   type="button"
                   onClick={() => setStudentSearch('')}
                   className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer"
-                  aria-label="সার্চ মুছুন"
+                  aria-label={t('সার্চ মুছুন', 'Clear search')}
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -841,15 +892,15 @@ export function TeacherPanel({
             </div>
 
             <select
-              aria-label="সেমিস্টার ফিল্টার"
+              aria-label={t('সেমিস্টার ফিল্টার', 'Filter by semester')}
               value={semesterFilter}
               onChange={(e) => setSemesterFilter(e.target.value)}
               className="px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700 sm:w-52"
             >
-              <option value="All">সকল সেমিস্টার</option>
+              <option value="All">{t('সকল সেমিস্টার', 'All Semesters')}</option>
               {SEMESTERS.map((sem) => (
                 <option key={sem} value={sem}>
-                  {SEMESTER_BN[sem]}
+                  {localizeSemester(sem, lang)}
                 </option>
               ))}
             </select>
@@ -859,10 +910,16 @@ export function TeacherPanel({
         {scopedStudents.length === 0 ? (
           <div className="p-8 text-center">
             <p className="text-sm font-semibold text-slate-800">
-              এই বিভাগ ও শিফটে এখনো কোনো শিক্ষার্থীর ডাটা পাওয়া যায়নি
+              {t(
+                'এই বিভাগ ও শিফটে এখনো কোনো শিক্ষার্থীর ডাটা পাওয়া যায়নি',
+                'No student records found for this department and shift yet',
+              )}
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              অ্যাডমিন প্যানেল থেকে শিক্ষার্থীদের CSV/Excel/JSON তালিকা ইম্পোর্ট করলে এখানে স্বয়ংক্রিয়ভাবে দেখাবে।
+              {t(
+                'অ্যাডমিন প্যানেল থেকে শিক্ষার্থীদের CSV/Excel/JSON তালিকা ইম্পোর্ট করলে এখানে স্বয়ংক্রিয়ভাবে দেখাবে।',
+                'Students imported via Admin Panel CSV/Excel/JSON will appear here automatically.',
+              )}
             </p>
           </div>
         ) : (
@@ -870,11 +927,13 @@ export function TeacherPanel({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200/80 bg-slate-50/90 text-xs font-semibold text-slate-600">
-                  <th className="py-3 px-4">রোল নম্বর</th>
-                  <th className="py-3 px-4">শিক্ষার্থীর নাম</th>
-                  <th className="py-3 px-4">ব্যাচ ও সেকশন</th>
-                  <th className="py-3 px-4">শিফট ও সেমিস্টার</th>
-                  <th className="py-3 px-4 text-right">বায়োডাটা</th>
+                  <th className="py-3 px-4">{t('রোল নম্বর', 'Roll Number')}</th>
+                  <th className="py-3 px-4">{t('শিক্ষার্থীর নাম', 'Student Name')}</th>
+                  <th className="py-3 px-4">{t('ব্যাচ ও সেকশন', 'Batch & Section')}</th>
+                  <th className="py-3 px-4">
+                    {t('শিফট ও সেমিস্টার', 'Shift & Semester')}
+                  </th>
+                  <th className="py-3 px-4 text-right">{t('বায়োডাটা', 'Bio-Data')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/80 text-sm">
@@ -901,11 +960,13 @@ export function TeacherPanel({
                     </td>
                     <td className="py-2.5 px-4 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
                       {student.batch || student.session || '—'}
-                      {student.section ? ` · সেকশন ${student.section}` : ''}
+                      {student.section
+                        ? ` · ${t('সেকশন', 'Sec')} ${student.section}`
+                        : ''}
                     </td>
                     <td className="py-2.5 px-4 text-xs text-slate-600 whitespace-nowrap tabular-nums">
-                      {SHIFT_BN[student.shift] ?? student.shift} ·{' '}
-                      {SEMESTER_BN[student.semester] ?? student.semester}
+                      {localizeShift(student.shift, lang)} ·{' '}
+                      {localizeSemester(student.semester, lang)}
                     </td>
                     <td className="py-2.5 px-4 text-right whitespace-nowrap">
                       <button
@@ -919,7 +980,7 @@ export function TeacherPanel({
                         }}
                         className="text-xs font-semibold text-blue-700 hover:text-blue-800 cursor-pointer"
                       >
-                        দেখুন
+                        {t('দেখুন', 'View')}
                       </button>
                     </td>
                   </tr>

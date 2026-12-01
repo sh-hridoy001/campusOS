@@ -39,6 +39,12 @@ import {
   type ShiftType,
   type UserProfile,
 } from '../types';
+import {
+  localizeDepartment,
+  localizeSemester,
+  localizeShift,
+  useLanguage,
+} from '../lib/i18n';
 
 interface DirectoryPanelProps {
   profile: UserProfile;
@@ -48,23 +54,6 @@ interface DirectoryPanelProps {
 type BtebGuideTab = 'rules' | 'grading' | 'semesters';
 type DeptShiftFilter = 'All' | ShiftType;
 type SubjectCategoryFilter = 'All' | BtebSubjectCategory;
-
-const SEMESTER_LABELS_BN: Record<SemesterType, string> = {
-  '1st Semester': '১ম সেমিস্টার',
-  '2nd Semester': '২য় সেমিস্টার',
-  '3rd Semester': '৩য় সেমিস্টার',
-  '4th Semester': '৪র্থ সেমিস্টার',
-  '5th Semester': '৫ম সেমিস্টার',
-  '6th Semester': '৬ষ্ঠ সেমিস্টার',
-  '7th Semester': '৭ম সেমিস্টার',
-  '8th Semester': '৮ম সেমিস্টার',
-};
-
-const CATEGORY_LABELS_BN: Record<BtebSubjectCategory, string> = {
-  Core: 'টেকনিক্যাল বিষয়',
-  Related: 'সাধারণ ও বিজ্ঞান',
-  Attachment: 'ইন্ডাস্ট্রিয়াল এটাচমেন্ট',
-};
 
 function resolveInitialBooklistDept(userDepartment: string): BspiDepartmentName {
   const match = BSPI_DEPARTMENTS.find(
@@ -77,6 +66,7 @@ export function DirectoryPanel({
   profile,
   onNavigateWithDepartment,
 }: DirectoryPanelProps) {
+  const { lang, t } = useLanguage();
   const [searchQuery, setSearchQuery] = useState('');
   const [deptShiftFilter, setDeptShiftFilter] = useState<DeptShiftFilter>('All');
   const [selectedShift, setSelectedShift] = useState<ShiftType>(
@@ -176,14 +166,19 @@ export function DirectoryPanel({
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-6 border-b border-slate-200/80">
         <div>
           <p className="text-xs font-medium text-slate-500">
-            {BSPI_INSTITUTE.fullNameBn} · ইনস্টিটিউট কোড {BSPI_INSTITUTE.instituteCode} · স্থাপিত{' '}
-            {BSPI_INSTITUTE.established}
+            {t(
+              `${BSPI_INSTITUTE.fullNameBn} · ইনস্টিটিউট কোড ${BSPI_INSTITUTE.instituteCode} · স্থাপিত ${BSPI_INSTITUTE.established}`,
+              `${BSPI_INSTITUTE.fullName} · Institute Code ${BSPI_INSTITUTE.instituteCode} · Est. ${BSPI_INSTITUTE.established}`,
+            )}
           </p>
           <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-            BSPI ও BTEB একাডেমিক হাব
+            {t('BSPI ও BTEB একাডেমিক হাব', 'BSPI & BTEB Academic Hub')}
           </h1>
           <p className="mt-1.5 text-sm text-slate-600 max-w-2xl">
-            বিএসপিআই-এর নির্ধারিত ৬টি টেকনোলজির প্রবিধান ২০২২ বুকলিস্ট, বিষয় কোড, অফিশিয়াল বিটিইবি লিংক এবং শিফট সময়সূচি।
+            {t(
+              'বিএসপিআই-এর নির্ধারিত ৬টি টেকনোলজির প্রবিধান ২০২২ বুকলিস্ট, বিষয় কোড, অফিশিয়াল বিটিইবি লিংক এবং শিফট সময়সূচি।',
+              'Probidhan-2022 booklists, subject codes, official BTEB links, and shift schedules for BSPI’s 6 technologies.',
+            )}
           </p>
         </div>
 
@@ -194,7 +189,7 @@ export function DirectoryPanel({
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white/95 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0"
           >
-            <span>BTEB বুকলিস্ট</span>
+            <span>{t('BTEB বুকলিস্ট', 'BTEB Booklists')}</span>
             <ExternalLink className="w-3.5 h-3.5 text-slate-500" />
           </a>
 
@@ -204,7 +199,7 @@ export function DirectoryPanel({
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white/95 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0"
           >
-            <span>BTEB পোর্টাল</span>
+            <span>{t('BTEB পোর্টাল', 'BTEB Portal')}</span>
             <ExternalLink className="w-3.5 h-3.5 text-slate-500" />
           </a>
 
@@ -214,7 +209,7 @@ export function DirectoryPanel({
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 text-white text-sm font-medium hover:bg-blue-800 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0"
           >
-            <span>BSPI ওয়েবসাইট</span>
+            <span>{t('BSPI ওয়েবসাইট', 'BSPI Website')}</span>
             <ExternalLink className="w-3.5 h-3.5" />
           </a>
         </div>
@@ -226,10 +221,18 @@ export function DirectoryPanel({
           <div>
             <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
               <Library className="w-4 h-4 text-blue-700 shrink-0" />
-              <span>বুকলিস্ট ও সাবজেক্ট এক্সপ্লোরার (প্রবিধান ২০২২)</span>
+              <span>
+                {t(
+                  'বুকলিস্ট ও সাবজেক্ট এক্সপ্লোরার (প্রবিধান ২০২২)',
+                  'Booklist & Subject Explorer (Probidhan 2022)',
+                )}
+              </span>
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              BSPI কাপ্তাই-এর নির্ধারিত ৬টি টেকনোলজির ১ম থেকে ৮ম সেমিস্টারের বিষয় ও কোড দেখুন
+              {t(
+                'BSPI কাপ্তাই-এর নির্ধারিত ৬টি টেকনোলজির ১ম থেকে ৮ম সেমিস্টারের বিষয় ও কোড দেখুন',
+                'Browse subjects and codes across 1st to 8th semester for BSPI Kaptai’s 6 technologies',
+              )}
             </p>
           </div>
 
@@ -239,7 +242,12 @@ export function DirectoryPanel({
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-blue-200 bg-blue-50/70 text-xs font-semibold text-blue-800 hover:bg-blue-100/70 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 w-fit"
           >
-            <span>অফিশিয়াল বুকলিস্ট (btebresultszone.com)</span>
+            <span>
+              {t(
+                'অফিশিয়াল বুকলিস্ট (btebresultszone.com)',
+                'Official Booklists (btebresultszone.com)',
+              )}
+            </span>
             <ExternalLink className="w-3.5 h-3.5" />
           </a>
         </div>
@@ -248,7 +256,10 @@ export function DirectoryPanel({
           {/* 1. Technology Selector (Strictly 6 BSPI Departments) */}
           <div className="space-y-2">
             <p className="text-xs font-semibold text-slate-700">
-              ১. আপনার টেকনোলজি বাছাই করুন (BSPI-এর ৬টি ডিপার্টমেন্ট):
+              {t(
+                '১. আপনার টেকনোলজি বাছাই করুন (BSPI-এর ৬টি ডিপার্টমেন্ট):',
+                '1. Select your technology (6 BSPI Departments):',
+              )}
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
               {BSPI_TECHNOLOGY_BOOKLISTS.map((tech) => {
@@ -273,11 +284,11 @@ export function DirectoryPanel({
                           isSelected ? 'text-blue-800' : 'text-slate-600'
                         }`}
                       >
-                        {tech.shortCode} · কোড {tech.techCode}
+                        {tech.shortCode} · {t('কোড', 'Code')} {tech.techCode}
                       </span>
                       {isMyDept && (
                         <span className="text-[11px] font-medium text-blue-700">
-                          আপনার ডিপার্টমেন্ট
+                          {t('আপনার ডিপার্টমেন্ট', 'Your Department')}
                         </span>
                       )}
                     </div>
@@ -325,7 +336,7 @@ export function DirectoryPanel({
                       />
                     )}
                     <span className="relative z-10">
-                      {SEMESTER_LABELS_BN[sem]}
+                      {localizeSemester(sem, lang)}
                     </span>
                   </button>
                 );
@@ -338,13 +349,17 @@ export function DirectoryPanel({
                 onChange={(e) =>
                   setSubjectCategoryFilter(e.target.value as SubjectCategoryFilter)
                 }
-                aria-label="বিষয়ের ধরন অনুযায়ী ফিল্টার"
+                aria-label={t('বিষয়ের ধরন অনুযায়ী ফিল্টার', 'Filter by subject category')}
                 className="px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
               >
-                <option value="All">সব ধরন (টেকনিক্যাল ও সাধারণ)</option>
-                <option value="Core">টেকনিক্যাল বিষয়</option>
-                <option value="Related">সাধারণ ও বিজ্ঞান</option>
-                <option value="Attachment">ইন্ডাস্ট্রিয়াল এটাচমেন্ট</option>
+                <option value="All">
+                  {t('সব ধরন (টেকনিক্যাল ও সাধারণ)', 'All Categories (Core & Related)')}
+                </option>
+                <option value="Core">{t('টেকনিক্যাল বিষয়', 'Core Technical')}</option>
+                <option value="Related">{t('সাধারণ ও বিজ্ঞান', 'Related & Science')}</option>
+                <option value="Attachment">
+                  {t('ইন্ডাস্ট্রিয়াল এটাচমেন্ট', 'Industrial Attachment')}
+                </option>
               </select>
 
               <div className="relative sm:w-64">
@@ -353,7 +368,7 @@ export function DirectoryPanel({
                   type="text"
                   value={subjectSearch}
                   onChange={(e) => setSubjectSearch(e.target.value)}
-                  placeholder="বিষয়ের নাম বা কোড খুঁজুন..."
+                  placeholder={t('বিষয়ের নাম বা কোড খুঁজুন...', 'Search subject or code...')}
                   className="w-full pl-9 pr-8 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                 />
                 {subjectSearch && (
@@ -361,7 +376,7 @@ export function DirectoryPanel({
                     type="button"
                     onClick={() => setSubjectSearch('')}
                     className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-slate-700 cursor-pointer"
-                    aria-label="সার্চ মুছুন"
+                    aria-label={t('সার্চ মুছুন', 'Clear search')}
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -374,15 +389,19 @@ export function DirectoryPanel({
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-lg bg-slate-50 border border-slate-200/80 text-xs">
             <div className="font-medium text-slate-700">
               <span className="font-semibold text-slate-900">
-                {activeTechBooklist.nameBn} ({activeTechBooklist.techCode})
+                {t(activeTechBooklist.nameBn, activeTechBooklist.department)} (
+                {activeTechBooklist.techCode})
               </span>{' '}
               ·{' '}
               {subjectSearch.trim()
-                ? `সকল সেমিস্টারে সার্চ ফলাফল`
-                : SEMESTER_LABELS_BN[booklistSemester]}
+                ? t('সকল সেমিস্টারে সার্চ ফলাফল', 'Search results across all semesters')
+                : localizeSemester(booklistSemester, lang)}
             </div>
             <div className="font-mono text-slate-600 tabular-nums">
-              মোট {explorerSubjects.length}টি বিষয় · {totalCreditsInView} ক্রেডিট
+              {t(
+                `মোট ${explorerSubjects.length}টি বিষয় · ${totalCreditsInView} ক্রেডিট`,
+                `${explorerSubjects.length} subjects · ${totalCreditsInView} credits`,
+              )}
             </div>
           </div>
 
@@ -396,10 +415,13 @@ export function DirectoryPanel({
           {explorerSubjects.length === 0 ? (
             <div className="p-8 text-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50">
               <p className="text-sm font-semibold text-slate-700">
-                কোনো বিষয় পাওয়া যায়নি
+                {t('কোনো বিষয় পাওয়া যায়নি', 'No subjects found')}
               </p>
               <p className="mt-1 text-xs text-slate-500">
-                অনুগ্রহ করে অন্য বিষয় কোড বা নাম লিখে খুঁজুন অথবা ফিল্টার পরিবর্তন করুন।
+                {t(
+                  'অনুগ্রহ করে অন্য বিষয় কোড বা নাম লিখে খুঁজুন অথবা ফিল্টার পরিবর্তন করুন।',
+                  'Please try another subject code, title, or filter.',
+                )}
               </p>
             </div>
           ) : (
@@ -412,25 +434,31 @@ export function DirectoryPanel({
                   <div>
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="font-mono font-bold text-blue-800 tabular-nums">
-                        কোড: {subj.code}
+                        {t('কোড', 'Code')}: {subj.code}
                       </span>
                       <span className="text-slate-500 tabular-nums">
-                        {subj.credits} ক্রেডিট
+                        {subj.credits} {t('ক্রেডিট', 'Credits')}
                       </span>
                     </div>
                     <h3 className="mt-1.5 text-sm font-semibold text-slate-900 leading-snug">
-                      {subj.nameBn}
+                      {lang === 'bn' ? subj.nameBn : subj.nameEn}
                     </h3>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      {subj.nameEn}
+                      {lang === 'bn' ? subj.nameEn : subj.nameBn}
                     </p>
                   </div>
 
                   <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                    <span>{CATEGORY_LABELS_BN[subj.category]}</span>
+                    <span>
+                      {subj.category === 'Core'
+                        ? t('টেকনিক্যাল বিষয়', 'Core Technical')
+                        : subj.category === 'Related'
+                          ? t('সাধারণ ও বিজ্ঞান', 'Related & Science')
+                          : t('ইন্ডাস্ট্রিয়াল এটাচমেন্ট', 'Industrial Attachment')}
+                    </span>
                     {subjectSearch.trim() && (
                       <span className="font-medium text-slate-700">
-                        {SEMESTER_LABELS_BN[subj.semester]}
+                        {localizeSemester(subj.semester, lang)}
                       </span>
                     )}
                   </div>
@@ -446,14 +474,20 @@ export function DirectoryPanel({
         <div className="px-5 py-4 border-b border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
-              BTEB একাডেমিক কর্নার ও অফিশিয়াল পোর্টাল
+              {t(
+                'BTEB একাডেমিক কর্নার ও অফিশিয়াল পোর্টাল',
+                'BTEB Academic Corner & Official Portals',
+              )}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              ডিপ্লোমা-ইন-ইঞ্জিনিয়ারিং শিক্ষার্থীদের জন্য bteb.gov.bd, btebresultszone.com ও bspi.polytech.gov.bd লিংক
+              {t(
+                'ডিপ্লোমা-ইন-ইঞ্জিনিয়ারিং শিক্ষার্থীদের জন্য bteb.gov.bd, btebresultszone.com ও bspi.polytech.gov.bd লিংক',
+                'Official links to bteb.gov.bd, btebresultszone.com & bspi.polytech.gov.bd for Diploma-in-Engineering students',
+              )}
             </p>
           </div>
           <span className="text-xs font-medium text-blue-800 whitespace-nowrap shrink-0">
-            প্রবিধান ২০২২ কারিকুলাম
+            {t('প্রবিধান ২০২২ কারিকুলাম', 'Probidhan 2022 Curriculum')}
           </span>
         </div>
 
@@ -474,9 +508,11 @@ export function DirectoryPanel({
                   <ExternalLink className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-700 transition-colors shrink-0" />
                 </p>
                 <h3 className="mt-1.5 text-sm font-semibold text-slate-900 group-hover:text-blue-700 transition-colors">
-                  {item.titleBn}
+                  {lang === 'bn' ? item.titleBn : item.title}
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">{item.title}</p>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {lang === 'bn' ? item.title : item.titleBn}
+                </p>
                 <p className="mt-2 text-xs text-slate-600 leading-relaxed">
                   {item.description}
                 </p>
@@ -498,7 +534,7 @@ export function DirectoryPanel({
           >
             <div className="min-w-0">
               <p className="text-xs font-semibold text-slate-900 group-hover:text-blue-700 truncate">
-                BSPI অফিশিয়াল নোটিশ
+                {t('BSPI অফিশিয়াল নোটিশ', 'BSPI Official Notices')}
               </p>
               <p className="text-xs text-slate-500 truncate">
                 bspi.polytech.gov.bd
@@ -514,10 +550,10 @@ export function DirectoryPanel({
           >
             <div className="min-w-0">
               <p className="text-xs font-semibold text-slate-900 group-hover:text-blue-700 truncate">
-                ক্যাম্পাস নোটিশ বোর্ড
+                {t('ক্যাম্পাস নোটিশ বোর্ড', 'Campus Notice Board')}
               </p>
               <p className="text-xs text-slate-500 truncate">
-                পরীক্ষা, উপবৃত্তি ও AI সারাংশ
+                {t('পরীক্ষা, উপবৃত্তি ও AI সারাংশ', 'Exam, stipend & AI summary')}
               </p>
             </div>
             <Megaphone className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-700 shrink-0" />
@@ -530,10 +566,10 @@ export function DirectoryPanel({
           >
             <div className="min-w-0">
               <p className="text-xs font-semibold text-slate-900 group-hover:text-blue-700 truncate">
-                শিফট ও ক্লাস রুটিন
+                {t('শিফট ও ক্লাস রুটিন', 'Shift & Class Routine')}
               </p>
               <p className="text-xs text-slate-500 truncate">
-                ১ম ও ২য় শিফট সময়সূচি
+                {t('১ম ও ২য় শিফট সময়সূচি', '1st & 2nd shift schedules')}
               </p>
             </div>
             <CalendarDays className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-700 shrink-0" />
@@ -546,10 +582,10 @@ export function DirectoryPanel({
           >
             <div className="min-w-0">
               <p className="text-xs font-semibold text-slate-900 group-hover:text-blue-700 truncate">
-                PDF নোটস ও AI প্রশ্নোত্তর
+                {t('PDF নোটস ও AI প্রশ্নোত্তর', 'PDF Notes & AI Q&A')}
               </p>
               <p className="text-xs text-slate-500 truncate">
-                হ্যান্ডআউট ও স্টাডি গাইড
+                {t('হ্যান্ডআউট ও স্টাডি গাইড', 'Handouts & study guides')}
               </p>
             </div>
             <BookOpen className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-700 shrink-0" />
@@ -566,10 +602,16 @@ export function DirectoryPanel({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-semibold text-slate-900">
-                  BSPI দৈনিক শিফট ও ক্লাস পিরিয়ড
+                  {t(
+                    'BSPI দৈনিক শিফট ও ক্লাস পিরিয়ড',
+                    'BSPI Daily Shift & Class Periods',
+                  )}
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  রবিবার – বৃহস্পতিবার · প্রতি শিফটে ৭টি পিরিয়ড
+                  {t(
+                    'রবিবার – বৃহস্পতিবার · প্রতি শিফটে ৭টি পিরিয়ড',
+                    'Sunday – Thursday · 7 periods per shift',
+                  )}
                 </p>
               </div>
 
@@ -593,7 +635,7 @@ export function DirectoryPanel({
                           aria-hidden="true"
                         />
                       )}
-                      <span className="relative z-10">{shift}</span>
+                      <span className="relative z-10">{localizeShift(shift, lang)}</span>
                     </button>
                   );
                 })}
@@ -601,7 +643,9 @@ export function DirectoryPanel({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 pb-3 border-b border-slate-200/80">
-              <span className="font-semibold text-slate-800">{shiftInfo.label}</span>
+              <span className="font-semibold text-slate-800">
+                {localizeShift(selectedShift, lang)}
+              </span>
               <span className="font-mono tabular-nums text-blue-800 font-medium">
                 {shiftInfo.window}
               </span>
@@ -614,7 +658,7 @@ export function DirectoryPanel({
                   className="px-3.5 py-2.5 rounded-lg border border-slate-200/80 bg-slate-50/70 flex items-center justify-between text-xs"
                 >
                   <span className="font-medium text-slate-700 tabular-nums">
-                    পিরিয়ড {idx + 1}
+                    {t(`পিরিয়ড ${idx + 1}`, `Period ${idx + 1}`)}
                   </span>
                   <span className="font-mono text-slate-900 tabular-nums">
                     {period}
@@ -632,19 +676,24 @@ export function DirectoryPanel({
               <div>
                 <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
                   <GraduationCap className="w-4 h-4 text-blue-700 shrink-0" />
-                  <span>BTEB প্রবিধান-২০২২ নির্দেশিকা</span>
+                  <span>
+                    {t('BTEB প্রবিধান-২০২২ নির্দেশিকা', 'BTEB Probidhan-2022 Guide')}
+                  </span>
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  একাডেমিক নিয়ম, ৪.০০ স্কেলে জিপিএ গ্রেডিং ও ৮ সেমিস্টার কাঠামো
+                  {t(
+                    'একাডেমিক নিয়ম, ৪.০০ স্কেলে জিপিএ গ্রেডিং ও ৮ সেমিস্টার কাঠামো',
+                    'Academic rules, 4.00 GPA grading scale & 8-semester structure',
+                  )}
                 </p>
               </div>
 
               <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit overflow-x-auto">
                 {(
                   [
-                    { id: 'rules', label: 'নিয়মাবলি' },
-                    { id: 'grading', label: 'জিপিএ স্কেল' },
-                    { id: 'semesters', label: '৮ সেমিস্টার' },
+                    { id: 'rules', label: t('নিয়মাবলি', 'Rules') },
+                    { id: 'grading', label: t('জিপিএ স্কেল', 'GPA Scale') },
+                    { id: 'semesters', label: t('৮ সেমিস্টার', '8 Semesters') },
                   ] as const
                 ).map((tab) => {
                   const active = btebTab === tab.id;
@@ -706,7 +755,10 @@ export function DirectoryPanel({
             {btebTab === 'semesters' && (
               <div className="space-y-3">
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  ডিপ্লোমা-ইন-ইঞ্জিনিয়ারিং কোর্স মোট ৮ সেমিস্টারে (প্রতিটি ৬ মাস) সম্পন্ন হয় এবং ৮ম সেমিস্টারে বাধ্যতামূলক ইন্ডাস্ট্রিয়াল এটাচমেন্ট থাকে।
+                  {t(
+                    'ডিপ্লোমা-ইন-ইঞ্জিনিয়ারিং কোর্স মোট ৮ সেমিস্টারে (প্রতিটি ৬ মাস) সম্পন্ন হয় এবং ৮ম সেমিস্টারে বাধ্যতামূলক ইন্ডাস্ট্রিয়াল এটাচমেন্ট থাকে।',
+                    'The Diploma-in-Engineering program spans 8 semesters (6 months each), ending with mandatory Industrial Attachment in the 8th semester.',
+                  )}
                 </p>
                 <div className="grid grid-cols-2 gap-2">
                   {SEMESTERS.map((sem, idx) => (
@@ -718,9 +770,11 @@ export function DirectoryPanel({
                           : 'border-slate-200/80 bg-slate-50/60 text-slate-700'
                       }`}
                     >
-                      <span>{SEMESTER_LABELS_BN[sem]}</span>
+                      <span>{localizeSemester(sem, lang)}</span>
                       <span className="text-slate-400 font-normal">
-                        {idx === 7 ? 'এটাচমেন্ট' : `${Math.floor(idx / 2) + 1}ম বর্ষ`}
+                        {idx === 7
+                          ? t('এটাচমেন্ট', 'Attachment')
+                          : t(`${Math.floor(idx / 2) + 1}ম বর্ষ`, `Year ${Math.floor(idx / 2) + 1}`)}
                       </span>
                     </div>
                   ))}
@@ -735,10 +789,10 @@ export function DirectoryPanel({
           <section className="bg-white/90 backdrop-blur-md border border-slate-200/90 rounded-xl shadow-xs p-5 space-y-4">
             <div>
               <h2 className="text-base font-semibold text-slate-900">
-                BSPI ক্যাম্পাস প্রশাসন ও যোগাযোগ
+                {t('BSPI ক্যাম্পাস প্রশাসন ও যোগাযোগ', 'BSPI Administration & Contact')}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                {BSPI_INSTITUTE.fullNameBn}
+                {t(BSPI_INSTITUTE.fullNameBn, BSPI_INSTITUTE.fullName)}
               </p>
             </div>
 
@@ -746,7 +800,7 @@ export function DirectoryPanel({
               <div className="flex items-start gap-2.5">
                 <MapPin className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
                 <div>
-                  <p className="font-medium text-slate-900">ঠিকানা</p>
+                  <p className="font-medium text-slate-900">{t('ঠিকানা', 'Address')}</p>
                   <p className="text-xs text-slate-600 mt-0.5">
                     {BSPI_INSTITUTE.location}
                   </p>
@@ -756,7 +810,7 @@ export function DirectoryPanel({
               <div className="flex items-start gap-2.5">
                 <Clock className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
                 <div>
-                  <p className="font-medium text-slate-900">অফিস সময়</p>
+                  <p className="font-medium text-slate-900">{t('অফিস সময়', 'Office Hours')}</p>
                   <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
                     {BSPI_INSTITUTE.officeHours}
                   </p>
@@ -766,7 +820,9 @@ export function DirectoryPanel({
               <div className="flex items-start gap-2.5">
                 <Phone className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
                 <div>
-                  <p className="font-medium text-slate-900">অধ্যক্ষ ও রেজিস্ট্রার অফিস</p>
+                  <p className="font-medium text-slate-900">
+                    {t('অধ্যক্ষ ও রেজিস্ট্রার অফিস', 'Principal & Registrar Office')}
+                  </p>
                   <p className="text-xs font-mono text-slate-600 mt-0.5 tabular-nums">
                     {BSPI_INSTITUTE.phone}
                   </p>
@@ -776,7 +832,9 @@ export function DirectoryPanel({
               <div className="flex items-start gap-2.5">
                 <Mail className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
                 <div>
-                  <p className="font-medium text-slate-900">অফিশিয়াল ইমেইল</p>
+                  <p className="font-medium text-slate-900">
+                    {t('অফিশিয়াল ইমেইল', 'Official Email')}
+                  </p>
                   <p className="text-xs font-mono text-slate-600 mt-0.5">
                     {BSPI_INSTITUTE.email}
                   </p>
@@ -787,31 +845,35 @@ export function DirectoryPanel({
 
           <section className="bg-white/90 backdrop-blur-md border border-slate-200/90 rounded-xl shadow-xs p-5 space-y-3">
             <h2 className="text-base font-semibold text-slate-900">
-              আপনার একাডেমিক প্রোফাইল
+              {t('আপনার একাডেমিক প্রোফাইল', 'Your Academic Profile')}
             </h2>
             <div className="divide-y divide-slate-200/80 text-xs">
               <div className="py-2.5 flex items-center justify-between gap-2">
-                <span className="text-slate-500">টেকনোলজি</span>
+                <span className="text-slate-500">{t('টেকনোলজি', 'Technology')}</span>
                 <span className="font-semibold text-slate-900 text-right">
-                  {profile.department}
+                  {localizeDepartment(profile.department, lang)}
                 </span>
               </div>
               <div className="py-2.5 flex items-center justify-between gap-2">
-                <span className="text-slate-500">শিফট</span>
+                <span className="text-slate-500">{t('শিফট', 'Shift')}</span>
                 <span className="font-semibold text-slate-900">
-                  {profile.shift || 'সকল শিফট'}
+                  {profile.shift ? localizeShift(profile.shift, lang) : t('সকল শিফট', 'All Shifts')}
                 </span>
               </div>
               <div className="py-2.5 flex items-center justify-between gap-2">
-                <span className="text-slate-500">বর্তমান সেমিস্টার</span>
+                <span className="text-slate-500">
+                  {t('বর্তমান সেমিস্টার', 'Current Semester')}
+                </span>
                 <span className="font-semibold text-slate-900">
                   {profile.semester
-                    ? SEMESTER_LABELS_BN[profile.semester]
-                    : 'উল্লেখ নেই'}
+                    ? localizeSemester(profile.semester, lang)
+                    : t('উল্লেখ নেই', 'Not specified')}
                 </span>
               </div>
               <div className="py-2.5 flex items-center justify-between gap-2">
-                <span className="text-slate-500">ইনস্টিটিউট কোড</span>
+                <span className="text-slate-500">
+                  {t('ইনস্টিটিউট কোড', 'Institute Code')}
+                </span>
                 <span className="font-mono font-semibold text-blue-800 tabular-nums">
                   {BSPI_INSTITUTE.instituteCode}
                 </span>
@@ -826,10 +888,16 @@ export function DirectoryPanel({
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-bold text-slate-900">
-              BSPI-এর ৬টি টেকনোলজি ও ডিপার্টমেন্ট ডেস্ক
+              {t(
+                'BSPI-এর ৬টি টেকনোলজি ও ডিপার্টমেন্ট ডেস্ক',
+                'BSPI 6 Technologies & Department Desks',
+              )}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              শিফট বা সার্চের মাধ্যমে আপনার ডিপার্টমেন্টের রুটিন, PDF নোটস বা বুকলিস্ট দেখুন
+              {t(
+                'শিফট বা সার্চের মাধ্যমে আপনার ডিপার্টমেন্টের রুটিন, PDF নোটস বা বুকলিস্ট দেখুন',
+                'Filter by shift or search to open routines, PDF notes, or booklists for your department',
+              )}
             </p>
           </div>
 
@@ -846,7 +914,7 @@ export function DirectoryPanel({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {s === 'All' ? 'সকল শিফট' : s}
+                  {s === 'All' ? t('সকল শিফট', 'All Shifts') : localizeShift(s, lang)}
                 </button>
               ))}
             </div>
@@ -857,7 +925,7 @@ export function DirectoryPanel({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="টেকনোলজি বা কোড খুঁজুন..."
+                placeholder={t('টেকনোলজি বা কোড খুঁজুন...', 'Search technology or code...')}
                 className="w-full pl-9 pr-8 py-2 text-xs bg-white/95 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
               />
               {searchQuery && (
@@ -865,7 +933,7 @@ export function DirectoryPanel({
                   type="button"
                   onClick={() => setSearchQuery('')}
                   className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-slate-700 cursor-pointer"
-                  aria-label="সার্চ মুছুন"
+                  aria-label={t('সার্চ মুছুন', 'Clear search')}
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -888,22 +956,26 @@ export function DirectoryPanel({
                 <div className="space-y-3">
                   <div>
                     <p className="text-xs font-medium text-slate-500 tabular-nums">
-                      {dept.shortCode} · কোড {dept.code} · {dept.shifts}
-                      {isUserDept ? ' · আপনার টেকনোলজি' : ''}
+                      {dept.shortCode} · {t('কোড', 'Code')} {dept.code} · {dept.shifts}
+                      {isUserDept ? ` · ${t('আপনার টেকনোলজি', 'Your Technology')}` : ''}
                     </p>
                     <h3 className="mt-1 text-base font-bold text-slate-900 flex items-center gap-2">
                       <Building2 className="w-4 h-4 text-blue-700 shrink-0" />
-                      <span>{dept.name}</span>
+                      <span>{localizeDepartment(dept.name, lang)}</span>
                     </h3>
                   </div>
 
                   <div className="text-xs text-slate-600 space-y-1">
                     <p>
-                      <span className="font-semibold text-slate-800">অবস্থান:</span>{' '}
+                      <span className="font-semibold text-slate-800">
+                        {t('অবস্থান:', 'Location:')}
+                      </span>{' '}
                       {dept.wing}
                     </p>
                     <p>
-                      <span className="font-semibold text-slate-800">দায়িত্বপ্রাপ্ত:</span>{' '}
+                      <span className="font-semibold text-slate-800">
+                        {t('দায়িত্বপ্রাপ্ত:', 'Head:')}
+                      </span>{' '}
                       {dept.headTitle} ({dept.contactDesk})
                     </p>
                   </div>
@@ -926,7 +998,7 @@ export function DirectoryPanel({
                     onClick={() => onNavigateWithDepartment('routines', dept.name)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <span>ক্লাস রুটিন</span>
+                    <span>{t('ক্লাস রুটিন', 'Class Routine')}</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                   <button
@@ -934,7 +1006,7 @@ export function DirectoryPanel({
                     onClick={() => onNavigateWithDepartment('notes', dept.name)}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <span>স্টাডি PDF</span>
+                    <span>{t('স্টাডি PDF', 'Study PDFs')}</span>
                   </button>
                   <button
                     type="button"
@@ -949,7 +1021,7 @@ export function DirectoryPanel({
                     }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50/70 text-xs font-medium text-blue-800 hover:bg-blue-100/70 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    <span>বুকলিস্ট দেখুন</span>
+                    <span>{t('বুকলিস্ট দেখুন', 'View Booklist')}</span>
                   </button>
                 </div>
               </article>

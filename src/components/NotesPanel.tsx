@@ -26,6 +26,7 @@ import {
 import { MarkdownContent } from './MarkdownContent';
 import { NotesSkeleton } from './Skeletons';
 import { useToast } from './ToastProvider';
+import { localizeDepartment, useLanguage } from '../lib/i18n';
 
 interface NotesPanelProps {
   profile: UserProfile;
@@ -49,7 +50,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function fileToBase64(file: File): Promise<string> {
+function fileToBase64(file: File, errorMsg: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -57,8 +58,7 @@ function fileToBase64(file: File): Promise<string> {
       const commaIdx = result.indexOf(',');
       resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
     };
-    reader.onerror = () =>
-      reject(new Error('নির্বাচিত ফাইলটি পড়া সম্ভব হয়নি।'));
+    reader.onerror = () => reject(new Error(errorMsg));
     reader.readAsDataURL(file);
   });
 }
@@ -73,6 +73,7 @@ export function NotesPanel({
   onClearInitialDepartment,
 }: NotesPanelProps) {
   const { showToast } = useToast();
+  const { lang, t } = useLanguage();
   const [deptFilter, setDeptFilter] = useState<string>(
     initialDepartmentFilter || 'All',
   );
@@ -172,7 +173,10 @@ export function NotesPanel({
     setUploading(true);
     setError(null);
     try {
-      const base64Data = await fileToBase64(selectedFile);
+      const base64Data = await fileToBase64(
+        selectedFile,
+        t('নির্বাচিত ফাইলটি পড়া সম্ভব হয়নি।', 'Unable to read selected file.'),
+      );
       const mimeType =
         selectedFile.type ||
         (selectedFile.name.endsWith('.md')
@@ -193,8 +197,8 @@ export function NotesPanel({
 
       showToast({
         type: 'success',
-        title: 'স্টাডি নোট আপলোড সম্পন্ন হয়েছে',
-        description: `${created.title} (${created.department})`,
+        title: t('স্টাডি নোট আপলোড সম্পন্ন হয়েছে', 'Study note uploaded'),
+        description: `${created.title} (${localizeDepartment(created.department, lang)})`,
       });
       setTitle('');
       setSubject('');
@@ -206,11 +210,11 @@ export function NotesPanel({
       const msg =
         err instanceof Error
           ? err.message
-          : 'স্টাডি ডকুমেন্ট আপলোড করা যায়নি।';
+          : t('স্টাডি ডকুমেন্ট আপলোড করা যায়নি।', 'Failed to upload study document.');
       setError(msg);
       showToast({
         type: 'error',
-        title: 'আপলোড ব্যর্থ হয়েছে',
+        title: t('আপলোড ব্যর্থ হয়েছে', 'Upload failed'),
         description: msg,
       });
     } finally {
@@ -225,16 +229,18 @@ export function NotesPanel({
       await onRefresh();
       showToast({
         type: 'info',
-        title: 'ডকুমেন্ট মুছে ফেলা হয়েছে',
+        title: t('ডকুমেন্ট মুছে ফেলা হয়েছে', 'Document deleted'),
         description: note.title,
       });
     } catch (err) {
       const msg =
-        err instanceof Error ? err.message : 'ডকুমেন্টটি মুছে ফেলা যায়নি।';
+        err instanceof Error
+          ? err.message
+          : t('ডকুমেন্টটি মুছে ফেলা যায়নি।', 'Unable to delete document.');
       setError(msg);
       showToast({
         type: 'error',
-        title: 'মুছতে ব্যর্থ হয়েছে',
+        title: t('মুছতে ব্যর্থ হয়েছে', 'Delete failed'),
         description: msg,
       });
     }
@@ -261,11 +267,14 @@ export function NotesPanel({
       const msg =
         err instanceof Error
           ? err.message
-          : 'Gemini AI দিয়ে ডকুমেন্ট বিশ্লেষণ করা যায়নি।';
+          : t(
+              'Gemini AI দিয়ে ডকুমেন্ট বিশ্লেষণ করা যায়নি।',
+              'Could not analyze document with Gemini AI.',
+            );
       setError(msg);
       showToast({
         type: 'error',
-        title: 'AI বিশ্লেষণ ব্যর্থ হয়েছে',
+        title: t('AI বিশ্লেষণ ব্যর্থ হয়েছে', 'AI analysis failed'),
         description: msg,
       });
     } finally {
@@ -284,13 +293,19 @@ export function NotesPanel({
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-slate-200/80">
         <div>
           <p className="text-xs font-medium text-slate-500">
-            BSPI কাপ্তাই · BTEB প্রবিধান ২০২২ স্টাডি হ্যান্ডআউট ও লেকচার নোট
+            {t(
+              'BSPI কাপ্তাই · BTEB প্রবিধান ২০২২ স্টাডি হ্যান্ডআউট ও লেকচার নোট',
+              'BSPI Kaptai · BTEB Probidhan 2022 Study Handouts & Lecture Notes',
+            )}
           </p>
           <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-            PDF নোটস ও স্টাডি প্রশ্নোত্তর
+            {t('PDF নোটস ও স্টাডি প্রশ্নোত্তর', 'PDF Notes & Study Q&A')}
           </h1>
           <p className="mt-1.5 text-sm text-slate-600 max-w-2xl">
-            ৬টি টেকনোলজির লেকচার PDF ও হ্যান্ডআউট আপলোড করুন, ব্রাউজারে পড়ুন এবং Gemini AI-কে সরাসরি প্রশ্ন করুন।
+            {t(
+              '৬টি টেকনোলজির লেকচার PDF ও হ্যান্ডআউট আপলোড করুন, ব্রাউজারে পড়ুন এবং Gemini AI-কে সরাসরি প্রশ্ন করুন।',
+              'Upload lecture PDFs and handouts across BSPI’s 6 technologies, read inline, and ask Gemini AI questions directly.',
+            )}
           </p>
         </div>
 
@@ -302,7 +317,9 @@ export function NotesPanel({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Layers className="w-3.5 h-3.5 text-blue-700" />
-              <span>সব টেকনোলজি ({notes.length})</span>
+              <span>
+                {t('সব টেকনোলজি', 'All Technologies')} ({notes.length})
+              </span>
             </button>
           )}
 
@@ -317,7 +334,7 @@ export function NotesPanel({
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs sm:text-sm font-semibold hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Upload className="w-4 h-4" />
-            <span>নতুন PDF আপলোড</span>
+            <span>{t('নতুন PDF আপলোড', 'Upload PDF Note')}</span>
           </button>
         </div>
       </div>
@@ -329,10 +346,13 @@ export function NotesPanel({
             id="notes-dept-grid-heading"
             className="text-xs font-semibold uppercase tracking-wide text-slate-500"
           >
-            টেকনোলজি অনুযায়ী নোট ফিল্টার করুন (BSPI-এর ৬টি টেকনোলজি)
+            {t(
+              'টেকনোলজি অনুযায়ী নোট ফিল্টার করুন (BSPI-এর ৬টি টেকনোলজি)',
+              'Filter Notes by Technology (6 BSPI Technologies)',
+            )}
           </h2>
           <span className="text-xs text-slate-500 tabular-nums">
-            মোট ফাইল: {notes.length}টি
+            {t(`মোট ফাইল: ${notes.length}টি`, `Total files: ${notes.length}`)}
           </span>
         </div>
 
@@ -358,13 +378,15 @@ export function NotesPanel({
                     <span aria-hidden="true" className="text-slate-300">
                       ·
                     </span>
-                    <span className="text-slate-500">কোড {tech.techCode}</span>
+                    <span className="text-slate-500">
+                      {t('কোড', 'Code')} {tech.techCode}
+                    </span>
                   </div>
                   <p className="mt-1 text-sm font-bold text-slate-900 truncate">
-                    {tech.nameBn}
+                    {lang === 'bn' ? tech.nameBn : tech.department}
                   </p>
                   <p className="text-xs text-slate-500 truncate mt-0.5">
-                    {tech.department}
+                    {lang === 'bn' ? tech.department : tech.nameBn}
                   </p>
                 </div>
 
@@ -396,17 +418,20 @@ export function NotesPanel({
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-base font-bold text-slate-900">
-                নতুন স্টাডি ডকুমেন্ট আপলোড করুন
+                {t('নতুন স্টাডি ডকুমেন্ট আপলোড করুন', 'Upload Study Document')}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                সর্বোচ্চ ১৫ মেগাবাইট পর্যন্ত PDF, TXT অথবা Markdown ফাইল যুক্ত করা যাবে।
+                {t(
+                  'সর্বোচ্চ ১৫ মেগাবাইট পর্যন্ত PDF, TXT অথবা Markdown ফাইল যুক্ত করা যাবে।',
+                  'Upload PDF, TXT, or Markdown files up to 15 MB.',
+                )}
               </p>
             </div>
             <button
               type="button"
               onClick={() => setShowUpload(false)}
               className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
-              aria-label="আপলোড ফর্ম বন্ধ করুন"
+              aria-label={t('আপলোড ফর্ম বন্ধ করুন', 'Close upload form')}
             >
               <X className="w-4 h-4" />
             </button>
@@ -418,7 +443,7 @@ export function NotesPanel({
                 htmlFor="note-title"
                 className="block text-xs font-semibold text-slate-700 mb-1.5"
               >
-                ডকুমেন্টের শিরোনাম *
+                {t('ডকুমেন্টের শিরোনাম *', 'Document Title *')}
               </label>
               <input
                 id="note-title"
@@ -426,7 +451,10 @@ export function NotesPanel({
                 required
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="যেমন: অধ্যায় ৩ — রিলেশনাল ডাটাবেজ স্কিমা"
+                placeholder={t(
+                  'যেমন: অধ্যায় ৩ — রিলেশনাল ডাটাবেজ স্কিমা',
+                  'e.g., Chapter 3 — Relational Database Schema',
+                )}
                 className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
               />
             </div>
@@ -436,7 +464,7 @@ export function NotesPanel({
                 htmlFor="note-subject"
                 className="block text-xs font-semibold text-slate-700 mb-1.5"
               >
-                বিষয়ের নাম ও BTEB কোড *
+                {t('বিষয়ের নাম ও BTEB কোড *', 'Subject Name & BTEB Code *')}
               </label>
               <input
                 id="note-subject"
@@ -444,7 +472,10 @@ export function NotesPanel({
                 required
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
-                placeholder="যেমন: 28551 · ডাটাবেজ ম্যানেজমেন্ট সিস্টেম"
+                placeholder={t(
+                  'যেমন: 28551 · ডাটাবেজ ম্যানেজমেন্ট সিস্টেম',
+                  'e.g., 28551 · Database Management System',
+                )}
                 className="w-full px-3 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
               />
             </div>
@@ -454,7 +485,7 @@ export function NotesPanel({
                 htmlFor="note-dept"
                 className="block text-xs font-semibold text-slate-700 mb-1.5"
               >
-                টেকনোলজি / ডিপার্টমেন্ট *
+                {t('টেকনোলজি / ডিপার্টমেন্ট *', 'Technology / Department *')}
               </label>
               <select
                 id="note-dept"
@@ -464,7 +495,7 @@ export function NotesPanel({
               >
                 {BSPI_DEPARTMENTS.map((d) => (
                   <option key={d} value={d}>
-                    {d}
+                    {localizeDepartment(d, lang)}
                   </option>
                 ))}
               </select>
@@ -476,7 +507,10 @@ export function NotesPanel({
               htmlFor="note-file"
               className="block text-xs font-semibold text-slate-700 mb-1.5"
             >
-              PDF, TXT অথবা Markdown ফাইল নির্বাচন করুন (সর্বোচ্চ ১৫ MB) *
+              {t(
+                'PDF, TXT অথবা Markdown ফাইল নির্বাচন করুন (সর্বোচ্চ ১৫ MB) *',
+                'Select PDF, TXT, or Markdown file (max 15 MB) *',
+              )}
             </label>
             <input
               id="note-file"
@@ -494,14 +528,16 @@ export function NotesPanel({
               onClick={() => setShowUpload(false)}
               className="px-4 py-2 rounded-lg border border-slate-300 text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
-              বাতিল করুন
+              {t('বাতিল করুন', 'Cancel')}
             </button>
             <button
               type="submit"
               disabled={uploading || !selectedFile}
               className="px-4 py-2 rounded-lg bg-blue-700 text-white text-xs sm:text-sm font-semibold hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
             >
-              {uploading ? 'আপলোড হচ্ছে...' : 'ডকুমেন্ট আপলোড করুন'}
+              {uploading
+                ? t('আপলোড হচ্ছে...', 'Uploading...')
+                : t('ডকুমেন্ট আপলোড করুন', 'Upload Document')}
             </button>
           </div>
         </form>
@@ -515,11 +551,17 @@ export function NotesPanel({
           <BookOpen className="w-9 h-9 text-slate-300 mx-auto mb-3" />
           <h2 className="text-base font-bold text-slate-900">
             {deptFilter === 'All'
-              ? 'এখনো কোনো স্টাডি PDF আপলোড করা হয়নি'
-              : `${activeTechInfo ? activeTechInfo.nameBn : deptFilter}-এর কোনো PDF এখনো পাওয়া যায়নি`}
+              ? t('এখনো কোনো স্টাডি PDF আপলোড করা হয়নি', 'No study PDFs uploaded yet')
+              : t(
+                  `${activeTechInfo ? activeTechInfo.nameBn : deptFilter}-এর কোনো PDF এখনো পাওয়া যায়নি`,
+                  `No PDFs found for ${activeTechInfo ? activeTechInfo.department : deptFilter}`,
+                )}
           </h2>
           <p className="mt-1.5 text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
-            BTEB সিলেবাস, ল্যাব ম্যানুয়াল বা ক্লাস লেকচার শিট PDF আকারে আপলোড করুন—যাতে শিক্ষার্থীরা এখানেই পড়ে Gemini AI-কে প্রশ্ন করতে পারে।
+            {t(
+              'BTEB সিলেবাস, ল্যাব ম্যানুয়াল বা ক্লাস লেকচার শিট PDF আকারে আপলোড করুন—যাতে শিক্ষার্থীরা এখানেই পড়ে Gemini AI-কে প্রশ্ন করতে পারে।',
+              'Upload BTEB syllabi, lab manuals, or lecture handouts in PDF format so students can read inline and ask Gemini AI.',
+            )}
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
             {deptFilter !== 'All' && (
@@ -528,7 +570,7 @@ export function NotesPanel({
                 onClick={() => setDeptFilter('All')}
                 className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
-                সব টেকনোলজি দেখুন
+                {t('সব টেকনোলজি দেখুন', 'Show All Technologies')}
               </button>
             )}
             <button
@@ -540,7 +582,7 @@ export function NotesPanel({
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
-              <span>প্রথম PDF আপলোড করুন</span>
+              <span>{t('প্রথম PDF আপলোড করুন', 'Upload First PDF')}</span>
             </button>
           </div>
         </div>
@@ -550,7 +592,10 @@ export function NotesPanel({
           <div className="lg:col-span-4 bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-xl shadow-xs overflow-hidden">
             <div className="px-4 py-3.5 border-b border-slate-200/80 flex items-center justify-between gap-2">
               <h2 className="text-sm font-bold text-slate-900 tabular-nums">
-                স্টাডি লাইব্রেরি ({filteredNotes.length}টি)
+                {t(
+                  `স্টাডি লাইব্রেরি (${filteredNotes.length}টি)`,
+                  `Study Library (${filteredNotes.length})`,
+                )}
               </h2>
               {deptFilter !== 'All' && (
                 <button
@@ -558,7 +603,7 @@ export function NotesPanel({
                   onClick={() => setDeptFilter('All')}
                   className="text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
                 >
-                  সব দেখুন
+                  {t('সব দেখুন', 'View All')}
                 </button>
               )}
             </div>
@@ -587,7 +632,7 @@ export function NotesPanel({
                           {note.title}
                         </p>
                         <p className="mt-1 text-xs text-slate-600 truncate">
-                          {note.subject} · {note.department}
+                          {note.subject} · {localizeDepartment(note.department, lang)}
                         </p>
                         <p className="mt-1 text-xs text-slate-400 tabular-nums">
                           {formatBytes(note.fileSize)} · {note.uploaderName}
@@ -599,8 +644,8 @@ export function NotesPanel({
                           type="button"
                           onClick={() => void handleDelete(note)}
                           className="p-1.5 rounded-md text-slate-400 hover:text-red-700 hover:bg-red-50 transition-colors shrink-0 cursor-pointer"
-                          title="ডকুমেন্ট মুছুন"
-                          aria-label="ডকুমেন্ট মুছুন"
+                          title={t('ডকুমেন্ট মুছুন', 'Delete document')}
+                          aria-label={t('ডকুমেন্ট মুছুন', 'Delete document')}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -633,7 +678,7 @@ export function NotesPanel({
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
                     >
                       <Download className="w-3.5 h-3.5 text-blue-700" />
-                      <span>ডাউনলোড</span>
+                      <span>{t('ডাউনলোড', 'Download')}</span>
                     </a>
                   )}
                 </div>
@@ -641,7 +686,7 @@ export function NotesPanel({
                 <div className="h-[360px] bg-slate-100 flex items-center justify-center">
                   {loadingPreview ? (
                     <p className="text-xs text-slate-500">
-                      ডকুমেন্ট প্রিভিউ লোড হচ্ছে...
+                      {t('ডকুমেন্ট প্রিভিউ লোড হচ্ছে...', 'Loading document preview...')}
                     </p>
                   ) : previewUrl ? (
                     <iframe
@@ -653,7 +698,10 @@ export function NotesPanel({
                     <div className="text-center p-6">
                       <FileText className="w-8 h-8 text-slate-400 mx-auto mb-2" />
                       <p className="text-xs text-slate-600">
-                        প্রিভিউ লোড করা যায়নি, তবে নিচের Gemini AI অংশে প্রশ্ন করতে পারবেন।
+                        {t(
+                          'প্রিভিউ লোড করা যায়নি, তবে নিচের Gemini AI অংশে প্রশ্ন করতে পারবেন।',
+                          'Preview unavailable, but you can still ask Gemini AI questions below.',
+                        )}
                       </p>
                     </div>
                   )}
@@ -665,7 +713,10 @@ export function NotesPanel({
                 <div className="px-5 py-3.5 border-b border-slate-200/80 flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-blue-700 shrink-0" />
                   <h3 className="text-sm font-bold text-slate-900">
-                    এই ডকুমেন্ট সম্পর্কে Gemini AI-কে প্রশ্ন করুন
+                    {t(
+                      'এই ডকুমেন্ট সম্পর্কে Gemini AI-কে প্রশ্ন করুন',
+                      'Ask Gemini AI about this Document',
+                    )}
                   </h3>
                 </div>
 
@@ -673,14 +724,24 @@ export function NotesPanel({
                   {activeQa.length === 0 ? (
                     <div className="space-y-2.5">
                       <p className="text-xs text-slate-600">
-                        “{activeNote.title}” থেকে মূল সংজ্ঞা, BTEB পরীক্ষার গুরুত্বপূর্ণ টপিক বা অনুশীলন প্রশ্ন জানতে নিচের যেকোনো একটি নমুনা প্রশ্নে ক্লিক করুন বা নিজে লিখুন:
+                        {t(
+                          `“${activeNote.title}” থেকে মূল সংজ্ঞা, BTEB পরীক্ষার গুরুত্বপূর্ণ টপিক বা অনুশীলন প্রশ্ন জানতে নিচের যেকোনো একটি নমুনা প্রশ্নে ক্লিক করুন বা নিজে লিখুন:`,
+                          `Click a sample prompt or write your own question to extract definitions, BTEB exam topics, or practice questions from “${activeNote.title}”:`,
+                        )}
                       </p>
                       <div className="flex flex-wrap gap-2">
-                        {[
-                          'এই ডকুমেন্টের মূল বিষয়বস্তু সংক্ষেপে বাংলায় বুঝিয়ে দাও।',
-                          'এই নোটের গুরুত্বপূর্ণ সংজ্ঞা ও সূত্রগুলো তালিকা আকারে দাও।',
-                          'এই অধ্যায় থেকে BTEB পরীক্ষার জন্য ৩টি সংক্ষিপ্ত প্রশ্ন ও উত্তর তৈরি করো।',
-                        ].map((sample) => (
+                        {(lang === 'bn'
+                          ? [
+                              'এই ডকুমেন্টের মূল বিষয়বস্তু সংক্ষেপে বাংলায় বুঝিয়ে দাও।',
+                              'এই নোটের গুরুত্বপূর্ণ সংজ্ঞা ও সূত্রগুলো তালিকা আকারে দাও।',
+                              'এই অধ্যায় থেকে BTEB পরীক্ষার জন্য ৩টি সংক্ষিপ্ত প্রশ্ন ও উত্তর তৈরি করো।',
+                            ]
+                          : [
+                              'Summarize the key concepts of this document clearly in English.',
+                              'List all important definitions and formulas from these notes.',
+                              'Generate 3 short BTEB exam questions with answers from this chapter.',
+                            ]
+                        ).map((sample) => (
                           <button
                             key={sample}
                             type="button"
@@ -696,7 +757,7 @@ export function NotesPanel({
                     activeQa.map((entry) => (
                       <div key={entry.id} className="space-y-2">
                         <p className="text-xs font-bold text-slate-900">
-                          প্রশ্ন: {entry.question}
+                          {t('প্রশ্ন:', 'Question:')} {entry.question}
                         </p>
                         <div className="p-4 rounded-xl bg-white border border-slate-200/90 shadow-xs">
                           <MarkdownContent content={entry.answer} />
@@ -714,7 +775,10 @@ export function NotesPanel({
                     type="text"
                     value={question}
                     onChange={(e) => setQuestion(e.target.value)}
-                    placeholder={`“${activeNote.title}” সম্পর্কে বাংলায় বা ইংরেজিতে প্রশ্ন লিখুন...`}
+                    placeholder={t(
+                      `“${activeNote.title}” সম্পর্কে বাংলায় বা ইংরেজিতে প্রশ্ন লিখুন...`,
+                      `Ask a question about “${activeNote.title}”...`,
+                    )}
                     disabled={asking}
                     className="flex-1 px-3.5 py-2 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                   />
@@ -724,7 +788,11 @@ export function NotesPanel({
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs sm:text-sm font-semibold hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Send className="w-4 h-4" />
-                    <span>{asking ? 'বিশ্লেষণ হচ্ছে...' : 'AI-কে জিজ্ঞাসা করুন'}</span>
+                    <span>
+                      {asking
+                        ? t('বিশ্লেষণ হচ্ছে...', 'Analyzing...')
+                        : t('AI-কে জিজ্ঞাসা করুন', 'Ask AI')}
+                    </span>
                   </button>
                 </form>
               </div>

@@ -204,3 +204,99 @@ export async function compressNoticeImage(file: File): Promise<string> {
     URL.revokeObjectURL(objectUrl);
   }
 }
+
+export interface PortraitBoundingBox {
+  ymin: number;
+  xmin: number;
+  ymax: number;
+  xmax: number;
+}
+
+export function normalizePortraitBox(raw: unknown): PortraitBoundingBox | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const ymin = Number(obj.ymin);
+  const xmin = Number(obj.xmin);
+  const ymax = Number(obj.ymax);
+  const xmax = Number(obj.xmax);
+  if (
+    !Number.isFinite(ymin) ||
+    !Number.isFinite(xmin) ||
+    !Number.isFinite(ymax) ||
+    !Number.isFinite(xmax)
+  ) {
+    return null;
+  }
+  const cYmin = Math.max(0, Math.min(999, Math.round(ymin)));
+  const cXmin = Math.max(0, Math.min(999, Math.round(xmin)));
+  const cYmax = Math.max(cYmin + 1, Math.min(1000, Math.round(ymax)));
+  const cXmax = Math.max(cXmin + 1, Math.min(1000, Math.round(xmax)));
+  if (cYmax - cYmin < 20 || cXmax - cXmin < 20) {
+    return null;
+  }
+  return { ymin: cYmin, xmin: cXmin, ymax: cYmax, xmax: cXmax };
+}
+
+export async function cropPortraitBoxToProfilePhoto(
+  sourceImageUrl: string,
+  box?: PortraitBoundingBox | null,
+): Promise<string> {
+  const normalized = normalizePortraitBox(box);
+  if (!normalized || !sourceImageUrl) return '';
+
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const imageEl = new Image();
+      imageEl.onload = () => resolve(imageEl);
+      imageEl.onerror = () => reject(new Error('Source image failed to load'));
+      imageEl.src = sourceImageUrl;
+    });
+
+    const srcW = img.naturalWidth || img.width;
+    const srcH = img.naturalHeight || img.height;
+    if (!srcW || !srcH) return '';
+
+    const sx = Math.max(0, Math.floor((normalized.xmin / 1000) * srcW));
+    const sy = Math.max(0, Math.floor((normalized.ymin / 1000) * srcH));
+    const ex = Math.min(srcW, Math.ceil((normalized.xmax / 1000) * srcW));
+    const ey = Math.min(srcH, Math.ceil((normalized.ymax / 1000) * srcH));
+
+    const cropW = ex - sx;
+    const cropH = ey - sy;
+    if (cropW < 12 || cropH < 12) return '';
+
+    const maxDim = 220;
+    const scale = Math.min(1, maxDim / Math.max(cropW, cropH));
+    const targetW = Math.max(1, Math.round(cropW * scale));
+    const targetH = Math.max(1, Math.round(cropH * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return '';
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.drawImage(img, sx, sy, cropW, cropH, 0, 0, targetW, targetH);
+
+    for (const q of [0.82, 0.68, 0.55]) {
+      const dataUrl = canvas.toDataURL('image/jpeg', q);
+      if (dataUrl.length <= MAX_PROFILE_PHOTO_LENGTH) {
+        return dataUrl;
+      }
+    }
+
+    const fallbackDim = 140;
+    const fScale = Math.min(1, fallbackDim / Math.max(cropW, cropH));
+    canvas.width = Math.max(1, Math.round(cropW * fScale));
+    canvas.height = Math.max(1, Math.round(cropH * fScale));
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, sx, sy, cropW, cropH, 0, 0, canvas.width, canvas.height);
+    const smallUrl = canvas.toDataURL('image/jpeg', 0.58);
+    return smallUrl.length <= MAX_PROFILE_PHOTO_LENGTH ? smallUrl : '';
+  } catch {
+    return '';
+  }
+}

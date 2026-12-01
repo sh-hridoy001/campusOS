@@ -95,6 +95,14 @@ import { AdminPanel } from './components/AdminPanel';
 import { AssistantPanel } from './components/AssistantPanel';
 import { NotesPanel } from './components/NotesPanel';
 import { LostFoundPanel } from './components/LostFoundPanel';
+import {
+  LanguageToggle,
+  localizeDepartment,
+  localizeRole,
+  localizeSemester,
+  localizeShift,
+  useLanguage,
+} from './lib/i18n';
 import { useToast } from './components/ToastProvider';
 
 const BOOTSTRAPPED_ADMIN_EMAIL = 'sazzadhossainhridoy961@gmail.com';
@@ -126,14 +134,17 @@ interface NavItemConfig {
   section: 'management' | 'campus' | 'directory-sub' | 'resources';
 }
 
-function getRoleNavItems(role: UserRole): NavItemConfig[] {
+function getRoleNavItems(
+  role: UserRole,
+  t: (bn: string, en: string) => string,
+): NavItemConfig[] {
   const managementItems: NavItemConfig[] =
     role === 'admin'
       ? [
           {
             id: 'admin-panel',
-            label: 'অ্যাডমিন প্যানেল',
-            shortLabel: 'অ্যাডমিন',
+            label: t('অ্যাডমিন প্যানেল', 'Admin Panel'),
+            shortLabel: t('অ্যাডমিন', 'Admin'),
             icon: ShieldCheck,
             section: 'management',
           },
@@ -142,8 +153,8 @@ function getRoleNavItems(role: UserRole): NavItemConfig[] {
         ? [
             {
               id: 'admin-panel',
-              label: 'ম্যানেজার প্যানেল',
-              shortLabel: 'ম্যানেজার',
+              label: t('ম্যানেজার প্যানেল', 'Manager Panel'),
+              shortLabel: t('ম্যানেজার', 'Manager'),
               icon: ShieldCheck,
               section: 'management',
             },
@@ -152,8 +163,8 @@ function getRoleNavItems(role: UserRole): NavItemConfig[] {
           ? [
               {
                 id: 'teacher-panel',
-                label: 'শিক্ষক প্যানেল',
-                shortLabel: 'শিক্ষক',
+                label: t('শিক্ষক প্যানেল', 'Teacher Panel'),
+                shortLabel: t('শিক্ষক', 'Faculty'),
                 icon: GraduationCap,
                 section: 'management',
               },
@@ -164,64 +175,64 @@ function getRoleNavItems(role: UserRole): NavItemConfig[] {
     ...managementItems,
     {
       id: 'overview',
-      label: 'ক্যাম্পাস ওভারভিউ',
-      shortLabel: 'হোম',
+      label: t('ক্যাম্পাস ওভারভিউ', 'Campus Overview'),
+      shortLabel: t('হোম', 'Home'),
       icon: LayoutDashboard,
       section: 'campus',
     },
     {
       id: 'notices',
-      label: 'নোটিশ',
-      shortLabel: 'নোটিশ',
+      label: t('নোটিশ', 'Notices'),
+      shortLabel: t('নোটিশ', 'Notices'),
       icon: Megaphone,
       section: 'campus',
     },
     {
       id: 'routines',
-      label: 'রুটিন',
-      shortLabel: 'রুটিন',
+      label: t('রুটিন', 'Routines'),
+      shortLabel: t('রুটিন', 'Routines'),
       icon: CalendarDays,
       section: 'campus',
     },
     {
       id: 'student-directory',
-      label: 'শিক্ষার্থী ডিরেক্টরি',
-      shortLabel: 'শিক্ষার্থী',
+      label: t('শিক্ষার্থী ডিরেক্টরি', 'Student Directory'),
+      shortLabel: t('শিক্ষার্থী', 'Students'),
       icon: Users,
       section: 'directory-sub',
     },
     {
       id: 'teacher-directory',
-      label: 'শিক্ষক ডিরেক্টরি',
-      shortLabel: 'শিক্ষক',
+      label: t('শিক্ষক ডিরেক্টরি', 'Faculty Directory'),
+      shortLabel: t('শিক্ষক', 'Faculty'),
       icon: GraduationCap,
       section: 'directory-sub',
     },
     {
       id: 'directory',
-      label: 'বুকলিস্ট ও BTEB ২০২২',
-      shortLabel: 'বুকলিস্ট',
+      label: t('বুকলিস্ট ও BTEB ২০২২', 'Booklist & BTEB 2022'),
+      shortLabel: t('বুকলিস্ট', 'Booklist'),
       icon: Building2,
       section: 'resources',
     },
     {
       id: 'notes',
-      label: 'PDF নোটস',
-      shortLabel: 'PDF',
+      label: t('PDF নোটস', 'PDF Notes'),
+      shortLabel: t('PDF', 'Notes'),
       icon: BookOpen,
       section: 'resources',
     },
     {
       id: 'assistant',
-      label: 'AI অ্যাসিস্ট্যান্ট',
-      shortLabel: 'AI চ্যাট',
+      label: t('AI অ্যাসিস্ট্যান্ট', 'AI Assistant'),
+      shortLabel: t('AI চ্যাট', 'AI Chat'),
       icon: MessageSquare,
       section: 'resources',
     },
     {
       id: 'lost-found',
-      label: 'হারানো ও পাওয়া',
-      shortLabel: 'হারানো',
+      label: t('হারানো ও পাওয়া', 'Lost & Found'),
+      shortLabel: t('হারানো', 'Lost'),
       icon: PackageSearch,
       section: 'resources',
     },
@@ -237,13 +248,6 @@ function getMobileBottomTabs(role: UserRole): ActiveTab[] {
   }
   return ['overview', 'routines', 'student-directory', 'teacher-directory', 'assistant'];
 }
-
-const ROLE_LABEL_BN: Record<UserRole, string> = {
-  student: 'শিক্ষার্থী প্যানেল',
-  teacher: 'শিক্ষক প্যানেল',
-  manager: 'ক্যাম্পাস ম্যানেজার',
-  admin: 'অ্যাডমিন প্যানেল',
-};
 
 function safeHandleFirestoreError(
   error: unknown,
@@ -284,6 +288,7 @@ function normalizeNoticeCategory(val: unknown): NoticeCategory {
 
 export default function App() {
   const { showToast } = useToast();
+  const { lang, t } = useLanguage();
   const [booting, setBooting] = useState(true);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [accessToken, setAccessToken] = useState('');
@@ -1056,7 +1061,11 @@ export default function App() {
       const compressed = await compressProfileImage(file);
       setOnboardPhotoUrl(compressed);
     } catch (err) {
-      setDataError(err instanceof Error ? err.message : 'ছবি প্রসেস করা যায়নি।');
+      setDataError(
+        err instanceof Error
+          ? err.message
+          : t('ছবি প্রসেস করা যায়নি।', 'Failed to process photo.'),
+      );
     } finally {
       setOnboardUploadingPhoto(false);
       e.target.value = '';
@@ -1067,11 +1076,21 @@ export default function App() {
     e.preventDefault();
     if (!firebaseUser || !onboardName.trim()) return;
     if (onboardCategory === 'student' && !onboardRoll.trim()) {
-      setDataError('শিক্ষার্থী প্রোফাইলের জন্য বোর্ড রোল নম্বর অবশ্যই দিন।');
+      setDataError(
+        t(
+          'শিক্ষার্থী প্রোফাইলের জন্য বোর্ড রোল নম্বর অবশ্যই দিন।',
+          'Board roll number is required for a student profile.',
+        ),
+      );
       return;
     }
     if (onboardCategory === 'teacher' && !onboardDesignation.trim()) {
-      setDataError('শিক্ষকের পদবি নির্বাচন বা লিখুন।');
+      setDataError(
+        t(
+          'শিক্ষকের পদবি নির্বাচন বা লিখুন।',
+          'Please select or enter a faculty designation.',
+        ),
+      );
       return;
     }
 
@@ -1168,16 +1187,27 @@ export default function App() {
         type: 'success',
         title:
           onboardCategory === 'student'
-            ? 'শিক্ষার্থী প্রোফাইল ও বায়োডাটা সেভ হয়েছে'
-            : 'শিক্ষক প্রোফাইল ও বায়োডাটা সেভ হয়েছে',
-        description: `${onboardDept} · ${
-          onboardCategory === 'student' ? onboardShift : onboardTeacherShift
-        }`,
+            ? t(
+                'শিক্ষার্থী প্রোফাইল ও বায়োডাটা সেভ হয়েছে',
+                'Student profile & bio-data saved',
+              )
+            : t(
+                'শিক্ষক প্রোফাইল ও বায়োডাটা সেভ হয়েছে',
+                'Faculty profile & bio-data saved',
+              ),
+        description: `${localizeDepartment(onboardDept, lang)} · ${localizeShift(
+          onboardCategory === 'student' ? onboardShift : onboardTeacherShift,
+          lang,
+        )}`,
       });
     } catch (err) {
       const msg = formatFirebaseError(err);
       setDataError(msg);
-      showToast({ type: 'error', title: 'প্রোফাইল সেভ ব্যর্থ হয়েছে', description: msg });
+      showToast({
+        type: 'error',
+        title: t('প্রোফাইল সেভ ব্যর্থ হয়েছে', 'Failed to save profile'),
+        description: msg,
+      });
     } finally {
       setOnboardSaving(false);
     }
@@ -1202,13 +1232,19 @@ export default function App() {
       }
       showToast({
         type: 'success',
-        title: alreadySaved ? 'সংরক্ষণ সরানো হয়েছে' : 'নোটিশ সংরক্ষণ করা হয়েছে',
+        title: alreadySaved
+          ? t('সংরক্ষণ সরানো হয়েছে', 'Bookmark removed')
+          : t('নোটিশ সংরক্ষণ করা হয়েছে', 'Notice bookmarked'),
         description: notice.title,
       });
     } catch (err) {
       const msg = formatFirebaseError(err);
       setDataError(msg);
-      showToast({ type: 'error', title: 'সংরক্ষণ ব্যর্থ হয়েছে', description: msg });
+      showToast({
+        type: 'error',
+        title: t('সংরক্ষণ ব্যর্থ হয়েছে', 'Bookmark update failed'),
+        description: msg,
+      });
     }
   }
 
@@ -1216,8 +1252,11 @@ export default function App() {
     await signOut(auth);
     showToast({
       type: 'info',
-      title: 'লগ আউট সম্পন্ন',
-      description: 'আপনার CampusOS সেশন থেকে নিরাপদে লগ আউট হয়েছেন।',
+      title: t('লগ আউট সম্পন্ন', 'Signed out'),
+      description: t(
+        'আপনার CampusOS সেশন থেকে নিরাপদে লগ আউট হয়েছেন।',
+        'You have safely signed out of CampusOS.',
+      ),
     });
   }
 
@@ -1236,13 +1275,20 @@ export default function App() {
       await loadServerWorkspaceData(tokenResult.token);
       showToast({
         type: 'success',
-        title: 'ওয়ার্কস্পেস রিফ্রেশ সম্পন্ন',
-        description: 'সর্বশেষ BSPI নোটিশ, রুটিন এবং ফাইল লোড হয়েছে।',
+        title: t('ওয়ার্কস্পেস রিফ্রেশ সম্পন্ন', 'Workspace refreshed'),
+        description: t(
+          'সর্বশেষ BSPI নোটিশ, রুটিন এবং ফাইল লোড হয়েছে।',
+          'Latest BSPI notices, routines, and files loaded.',
+        ),
       });
     } catch (err) {
       const msg = formatFirebaseError(err);
       setDataError(msg);
-      showToast({ type: 'error', title: 'রিফ্রেশ ব্যর্থ হয়েছে', description: msg });
+      showToast({
+        type: 'error',
+        title: t('রিফ্রেশ ব্যর্থ হয়েছে', 'Refresh failed'),
+        description: msg,
+      });
     }
   }
 
@@ -1258,7 +1304,10 @@ export default function App() {
     setLostFound(updated);
   }
 
-  const roleNavItems = useMemo(() => getRoleNavItems(trustedRole), [trustedRole]);
+  const roleNavItems = useMemo(
+    () => getRoleNavItems(trustedRole, t),
+    [trustedRole, t],
+  );
   const mobileBottomTabs = useMemo(
     () => getMobileBottomTabs(trustedRole),
     [trustedRole],
@@ -1327,7 +1376,10 @@ export default function App() {
             C
           </div>
           <p className="text-sm font-semibold text-slate-800">
-            আপনার BSPI কাপ্তাই ওয়ার্কস্পেস লোড হচ্ছে...
+            {t(
+              'আপনার BSPI কাপ্তাই ওয়ার্কস্পেস লোড হচ্ছে...',
+              'Loading your BSPI Kaptai workspace...',
+            )}
           </p>
           <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
             <div className="h-full w-1/2 bg-blue-600/70 rounded-full animate-pulse mx-auto" />
@@ -1344,16 +1396,27 @@ export default function App() {
           onSubmit={handleCompleteOnboarding}
           className="w-full max-w-xl bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl shadow-xs p-5 sm:p-7 space-y-4"
         >
-          <div>
-            <p className="text-xs font-medium text-blue-700">
-              {BSPI_INSTITUTE.fullNameBn} · কোড {BSPI_INSTITUTE.instituteCode}
-            </p>
-            <h1 className="mt-1 text-xl sm:text-2xl font-bold text-slate-900">
-              আপনার ক্যাম্পাস প্রোফাইল ও বায়োডাটা সম্পূর্ণ করুন
-            </h1>
-            <p className="mt-1 text-xs sm:text-sm text-slate-600">
-              আপনি শিক্ষার্থী নাকি শিক্ষক তা নির্বাচন করে আপনার পূর্ণ তথ্য সংরক্ষণ করুন।
-            </p>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-medium text-blue-700">
+                {lang === 'en'
+                  ? `${BSPI_INSTITUTE.fullName} · Code ${BSPI_INSTITUTE.instituteCode}`
+                  : `${BSPI_INSTITUTE.fullNameBn} · কোড ${BSPI_INSTITUTE.instituteCode}`}
+              </p>
+              <h1 className="mt-1 text-xl sm:text-2xl font-bold text-slate-900">
+                {t(
+                  'আপনার ক্যাম্পাস প্রোফাইল ও বায়োডাটা সম্পূর্ণ করুন',
+                  'Complete Your Campus Profile & Bio-Data',
+                )}
+              </h1>
+              <p className="mt-1 text-xs sm:text-sm text-slate-600">
+                {t(
+                  'আপনি শিক্ষার্থী নাকি শিক্ষক তা নির্বাচন করে আপনার পূর্ণ তথ্য সংরক্ষণ করুন।',
+                  'Choose student or teacher to save your complete profile.',
+                )}
+              </p>
+            </div>
+            <LanguageToggle compact />
           </div>
 
           {dataError && (
@@ -1378,7 +1441,7 @@ export default function App() {
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs sm:text-sm font-bold text-slate-900">
-                  ১. শিক্ষার্থী
+                  {t('১. শিক্ষার্থী', '1. Student')}
                 </span>
                 <GraduationCap
                   className={`w-4 h-4 ${
@@ -1387,7 +1450,7 @@ export default function App() {
                 />
               </div>
               <p className="mt-0.5 text-[11px] text-slate-500">
-                রোল, সেমিস্টার ও শিফট
+                {t('রোল, সেমিস্টার ও শিফট', 'Roll, semester & shift')}
               </p>
             </button>
 
@@ -1405,7 +1468,7 @@ export default function App() {
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs sm:text-sm font-bold text-slate-900">
-                  ২. শিক্ষক / অতিথি
+                  {t('২. শিক্ষক / অতিথি', '2. Faculty / Guest')}
                 </span>
                 <UserCheck
                   className={`w-4 h-4 ${
@@ -1414,7 +1477,10 @@ export default function App() {
                 />
               </div>
               <p className="mt-0.5 text-[11px] text-slate-500">
-                নিয়মিত ও উভয় শিফটের অতিথি শিক্ষক
+                {t(
+                  'নিয়মিত ও উভয় শিফটের অতিথি শিক্ষক',
+                  'Regular & both-shift guest faculty',
+                )}
               </p>
             </button>
           </div>
@@ -1427,12 +1493,16 @@ export default function App() {
               size="lg"
             />
             <div className="flex-1 min-w-0">
-              <p className="text-xs font-semibold text-slate-800">প্রোফাইল ছবি</p>
+              <p className="text-xs font-semibold text-slate-800">
+                {t('প্রোফাইল ছবি', 'Profile Photo')}
+              </p>
               <div className="mt-1.5 flex flex-wrap items-center gap-2">
                 <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer">
                   <Camera className="w-3.5 h-3.5 text-blue-700" />
                   <span>
-                    {onboardUploadingPhoto ? 'প্রসেস হচ্ছে...' : 'ছবি আপলোড করুন'}
+                    {onboardUploadingPhoto
+                      ? t('প্রসেস হচ্ছে...', 'Processing...')
+                      : t('ছবি আপলোড করুন', 'Upload Photo')}
                   </span>
                   <input
                     type="file"
@@ -1449,7 +1519,7 @@ export default function App() {
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 text-xs text-red-700 hover:bg-red-50 cursor-pointer"
                   >
                     <Trash2 className="w-3 h-3" />
-                    <span>সরান</span>
+                    <span>{t('সরান', 'Remove')}</span>
                   </button>
                 )}
               </div>
@@ -1462,7 +1532,7 @@ export default function App() {
                 htmlFor="onboard-name"
                 className="block text-xs font-medium text-slate-700 mb-1"
               >
-                পুরো নাম *
+                {t('পুরো নাম *', 'Full Name *')}
               </label>
               <input
                 id="onboard-name"
@@ -1480,7 +1550,7 @@ export default function App() {
                 htmlFor="onboard-dept"
                 className="block text-xs font-medium text-slate-700 mb-1"
               >
-                টেকনোলজি / ডিপার্টমেন্ট *
+                {t('টেকনোলজি / ডিপার্টমেন্ট *', 'Technology / Department *')}
               </label>
               <select
                 id="onboard-dept"
@@ -1492,7 +1562,7 @@ export default function App() {
               >
                 {BSPI_DEPARTMENTS.map((d) => (
                   <option key={d} value={d}>
-                    {d}
+                    {localizeDepartment(d, lang)}
                   </option>
                 ))}
               </select>
@@ -1506,7 +1576,7 @@ export default function App() {
                   htmlFor="onboard-roll"
                   className="block text-xs font-medium text-slate-700 mb-1"
                 >
-                  বোর্ড রোল নম্বর *
+                  {t('বোর্ড রোল নম্বর *', 'Board Roll Number *')}
                 </label>
                 <div className="relative">
                   <IdCard className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1517,7 +1587,7 @@ export default function App() {
                     maxLength={40}
                     value={onboardRoll}
                     onChange={(e) => setOnboardRoll(e.target.value)}
-                    placeholder="যেমন: 654321"
+                    placeholder={t('যেমন: 654321', 'e.g. 654321')}
                     className="w-full pl-8 pr-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
                   />
                 </div>
@@ -1527,7 +1597,7 @@ export default function App() {
                   htmlFor="onboard-reg"
                   className="block text-xs font-medium text-slate-700 mb-1"
                 >
-                  রেজিস্ট্রেশন নম্বর
+                  {t('রেজিস্ট্রেশন নম্বর', 'Registration Number')}
                 </label>
                 <input
                   id="onboard-reg"
@@ -1535,7 +1605,7 @@ export default function App() {
                   maxLength={40}
                   value={onboardReg}
                   onChange={(e) => setOnboardReg(e.target.value)}
-                  placeholder="যেমন: 1502234567"
+                  placeholder={t('যেমন: 1502234567', 'e.g. 1502234567')}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
                 />
               </div>
@@ -1544,7 +1614,7 @@ export default function App() {
                   htmlFor="onboard-shift"
                   className="block text-xs font-medium text-slate-700 mb-1"
                 >
-                  শিফট *
+                  {t('শিফট *', 'Shift *')}
                 </label>
                 <select
                   id="onboard-shift"
@@ -1554,7 +1624,7 @@ export default function App() {
                 >
                   {SHIFTS.map((s) => (
                     <option key={s} value={s}>
-                      {s === '1st Shift' ? '১ম শিফট' : '২য় শিফট'}
+                      {localizeShift(s, lang)}
                     </option>
                   ))}
                 </select>
@@ -1564,7 +1634,7 @@ export default function App() {
                   htmlFor="onboard-semester"
                   className="block text-xs font-medium text-slate-700 mb-1"
                 >
-                  সেমিস্টার *
+                  {t('সেমিস্টার *', 'Semester *')}
                 </label>
                 <select
                   id="onboard-semester"
@@ -1576,7 +1646,7 @@ export default function App() {
                 >
                   {SEMESTERS.map((sem) => (
                     <option key={sem} value={sem}>
-                      {sem}
+                      {localizeSemester(sem, lang)}
                     </option>
                   ))}
                 </select>
@@ -1586,7 +1656,7 @@ export default function App() {
                   htmlFor="onboard-phone-st"
                   className="block text-xs font-medium text-slate-700 mb-1"
                 >
-                  মোবাইল নম্বর
+                  {t('মোবাইল নম্বর', 'Mobile Number')}
                 </label>
                 <input
                   id="onboard-phone-st"
@@ -1604,7 +1674,7 @@ export default function App() {
                     htmlFor="onboard-batch"
                     className="block text-xs font-medium text-slate-700 mb-1"
                   >
-                    ব্যাচ (Batch)
+                    {t('ব্যাচ (Batch)', 'Batch')}
                   </label>
                   <input
                     id="onboard-batch"
@@ -1612,7 +1682,7 @@ export default function App() {
                     maxLength={30}
                     value={onboardBatch}
                     onChange={(e) => setOnboardBatch(e.target.value)}
-                    placeholder="যেমন: ২০২৩"
+                    placeholder={t('যেমন: ২০২৩', 'e.g. 2023')}
                     className="w-full px-2.5 py-2 text-sm border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1621,7 +1691,7 @@ export default function App() {
                     htmlFor="onboard-section"
                     className="block text-xs font-medium text-slate-700 mb-1"
                   >
-                    সেকশন (Section)
+                    {t('সেকশন (Section)', 'Section')}
                   </label>
                   <input
                     id="onboard-section"
@@ -1629,7 +1699,7 @@ export default function App() {
                     maxLength={20}
                     value={onboardSection}
                     onChange={(e) => setOnboardSection(e.target.value)}
-                    placeholder="যেমন: A / B"
+                    placeholder={t('যেমন: A / B', 'e.g. A / B')}
                     className="w-full px-2.5 py-2 text-sm border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1640,7 +1710,7 @@ export default function App() {
                     htmlFor="onboard-session"
                     className="block text-xs font-medium text-slate-700 mb-1"
                   >
-                    সেশন
+                    {t('সেশন', 'Session')}
                   </label>
                   <input
                     id="onboard-session"
@@ -1648,7 +1718,7 @@ export default function App() {
                     maxLength={30}
                     value={onboardSession}
                     onChange={(e) => setOnboardSession(e.target.value)}
-                    placeholder="২০২৩-২৪"
+                    placeholder="2023-24"
                     className="w-full px-2.5 py-2 text-sm border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1657,7 +1727,7 @@ export default function App() {
                     htmlFor="onboard-blood"
                     className="block text-xs font-medium text-slate-700 mb-1"
                   >
-                    রক্তের গ্রুপ
+                    {t('রক্তের গ্রুপ', 'Blood Group')}
                   </label>
                   <select
                     id="onboard-blood"
@@ -1665,7 +1735,7 @@ export default function App() {
                     onChange={(e) => setOnboardBloodGroup(e.target.value)}
                     className="w-full px-2 py-2 text-sm border border-slate-300 rounded-lg"
                   >
-                    <option value="">ঐচ্ছিক</option>
+                    <option value="">{t('ঐচ্ছিক', 'Optional')}</option>
                     {BLOOD_GROUPS.map((bg) => (
                       <option key={bg} value={bg}>
                         {bg}
@@ -1695,9 +1765,15 @@ export default function App() {
                 />
                 <span className="text-xs text-slate-700 leading-relaxed">
                   <strong className="font-semibold text-slate-900">
-                    অতিথি শিক্ষক (Guest Teacher)
+                    {t(
+                      'অতিথি শিক্ষক (Guest Teacher)',
+                      'Guest / Part-Time Teacher',
+                    )}
                   </strong>{' '}
-                  — ১ম ও ২য় উভয় শিফটে ক্লাস নিলে এটি চালু করুন
+                  {t(
+                    '— ১ম ও ২য় উভয় শিফটে ক্লাস নিলে এটি চালু করুন',
+                    '— Enable if teaching classes in both shifts',
+                  )}
                 </span>
               </label>
 
@@ -1707,7 +1783,7 @@ export default function App() {
                     htmlFor="onboard-designation"
                     className="block text-xs font-medium text-slate-700 mb-1"
                   >
-                    পদবি *
+                    {t('পদবি *', 'Designation *')}
                   </label>
                   <select
                     id="onboard-designation"
@@ -1727,7 +1803,7 @@ export default function App() {
                     htmlFor="onboard-teacher-shift"
                     className="block text-xs font-medium text-slate-700 mb-1"
                   >
-                    ক্লাস শিফট *
+                    {t('ক্লাস শিফট *', 'Class Shift *')}
                   </label>
                   <select
                     id="onboard-teacher-shift"
@@ -1739,11 +1815,7 @@ export default function App() {
                   >
                     {FACULTY_SHIFTS.map((s) => (
                       <option key={s} value={s}>
-                        {s === 'Both Shifts'
-                          ? 'উভয় শিফট (১ম ও ২য় শিফট)'
-                          : s === '1st Shift'
-                            ? '১ম শিফট'
-                            : '২য় শিফট'}
+                        {localizeShift(s, lang)}
                       </option>
                     ))}
                   </select>
@@ -1753,7 +1825,7 @@ export default function App() {
                     htmlFor="onboard-phone-tr"
                     className="block text-xs font-medium text-slate-700 mb-1"
                   >
-                    মোবাইল নম্বর
+                    {t('মোবাইল নম্বর', 'Mobile Number')}
                   </label>
                   <input
                     id="onboard-phone-tr"
@@ -1770,7 +1842,7 @@ export default function App() {
                     htmlFor="onboard-qual"
                     className="block text-xs font-medium text-slate-700 mb-1"
                   >
-                    শিক্ষাগত যোগ্যতা
+                    {t('শিক্ষাগত যোগ্যতা', 'Qualification')}
                   </label>
                   <input
                     id="onboard-qual"
@@ -1778,7 +1850,7 @@ export default function App() {
                     maxLength={160}
                     value={onboardQualification}
                     onChange={(e) => setOnboardQualification(e.target.value)}
-                    placeholder="যেমন: B.Sc in CSE"
+                    placeholder={t('যেমন: B.Sc in CSE', 'e.g. B.Sc in CSE')}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1787,7 +1859,7 @@ export default function App() {
                     htmlFor="onboard-subjects"
                     className="block text-xs font-medium text-slate-700 mb-1"
                   >
-                    পাঠদানের বিষয়সমূহ
+                    {t('পাঠদানের বিষয়সমূহ', 'Subjects Taught')}
                   </label>
                   <input
                     id="onboard-subjects"
@@ -1795,7 +1867,10 @@ export default function App() {
                     maxLength={240}
                     value={onboardSubjects}
                     onChange={(e) => setOnboardSubjects(e.target.value)}
-                    placeholder="যেমন: Python, Database Management"
+                    placeholder={t(
+                      'যেমন: Python, Database Management',
+                      'e.g. Python, Database Management',
+                    )}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -1808,7 +1883,7 @@ export default function App() {
               htmlFor="onboard-bio"
               className="block text-xs font-medium text-slate-700 mb-1"
             >
-              সংক্ষিপ্ত পরিচিতি (ঐচ্ছিক)
+              {t('সংক্ষিপ্ত পরিচিতি (ঐচ্ছিক)', 'Short Bio (Optional)')}
             </label>
             <input
               id="onboard-bio"
@@ -1816,7 +1891,7 @@ export default function App() {
               maxLength={500}
               value={onboardBio}
               onChange={(e) => setOnboardBio(e.target.value)}
-              placeholder="ঠিকানা বা পরিচিতি..."
+              placeholder={t('ঠিকানা বা পরিচিতি...', 'Address or bio...')}
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
             />
           </div>
@@ -1827,14 +1902,19 @@ export default function App() {
               onClick={() => void handleSignOut()}
               className="text-xs font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
             >
-              লগ আউট
+              {t('লগ আউট', 'Sign Out')}
             </button>
             <button
               type="submit"
               disabled={onboardSaving || onboardUploadingPhoto}
               className="px-4 py-2 rounded-lg bg-blue-700 text-white text-sm font-medium hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
             >
-              {onboardSaving ? 'সংরক্ষণ হচ্ছে...' : 'প্রোফাইল সেভ করে প্রবেশ করুন'}
+              {onboardSaving
+                ? t('সংরক্ষণ হচ্ছে...', 'Saving...')
+                : t(
+                    'প্রোফাইল সেভ করে প্রবেশ করুন',
+                    'Save Profile & Continue',
+                  )}
             </button>
           </div>
         </form>
@@ -1848,7 +1928,8 @@ export default function App() {
     myFacultyRecord?.photo_url || myStudentRecord?.photo_url;
 
   const currentNavLabel =
-    roleNavItems.find((item) => item.id === activeTab)?.label ?? 'ওভারভিউ';
+    roleNavItems.find((item) => item.id === activeTab)?.label ??
+    t('ওভারভিউ', 'Overview');
   const managementNavItems = roleNavItems.filter(
     (item) => item.section === 'management',
   );
@@ -1924,7 +2005,7 @@ export default function App() {
         {managementNavItems.length > 0 && (
           <div className="space-y-1">
             <p className="px-3 text-[11px] font-semibold text-slate-400 tracking-wide">
-              ম্যানেজমেন্ট ও প্রশাসন
+              {t('ম্যানেজমেন্ট ও প্রশাসন', 'Management & Admin')}
             </p>
             {managementNavItems.map(renderNavButton)}
           </div>
@@ -1933,7 +2014,7 @@ export default function App() {
         {/* 2. Campus */}
         <div className="space-y-1">
           <p className="px-3 text-[11px] font-semibold text-slate-400 tracking-wide">
-            ক্যাম্পাস
+            {t('ক্যাম্পাস', 'Campus')}
           </p>
           {campusNavItems.map(renderNavButton)}
         </div>
@@ -1941,7 +2022,7 @@ export default function App() {
         {/* 3. Campus Directory (Expandable Menu with Students & Teachers) */}
         <div className="space-y-1">
           <p className="px-3 text-[11px] font-semibold text-slate-400 tracking-wide">
-            ক্যাম্পাস ডিরেক্টরি
+            {t('ক্যাম্পাস ডিরেক্টরি', 'Campus Directory')}
           </p>
           <button
             type="button"
@@ -1959,7 +2040,9 @@ export default function App() {
                   isDirectorySubActive ? 'text-blue-700' : 'text-slate-400'
                 }`}
               />
-              <span className="truncate">ডিরেক্টরি তালিকা</span>
+              <span className="truncate">
+                {t('ডিরেক্টরি তালিকা', 'Directories')}
+              </span>
             </span>
             <ChevronDown
               className={`w-4 h-4 shrink-0 text-slate-400 transition-transform duration-150 ${
@@ -1978,7 +2061,7 @@ export default function App() {
         {/* 4. Resources */}
         <div className="space-y-1">
           <p className="px-3 text-[11px] font-semibold text-slate-400 tracking-wide">
-            রিসোর্স ও সহায়তা
+            {t('রিসোর্স ও সহায়তা', 'Resources & Tools')}
           </p>
           {resourceNavItems.map(renderNavButton)}
         </div>
@@ -1989,7 +2072,7 @@ export default function App() {
   const renderSidebarAccount = (isMobile: boolean) => (
     <div className="p-3.5 border-t border-slate-200/80 space-y-2">
       <p className="px-1 text-[11px] font-semibold text-slate-400 tracking-wide">
-        অ্যাকাউন্ট
+        {t('অ্যাকাউন্ট', 'Account')}
       </p>
       <button
         type="button"
@@ -2009,7 +2092,8 @@ export default function App() {
             {profile.full_name}
           </p>
           <p className="text-xs text-slate-500 truncate">
-            {ROLE_LABEL_BN[trustedRole]} · {profile.department}
+            {localizeRole(trustedRole, lang)} ·{' '}
+            {localizeDepartment(profile.department, lang)}
           </p>
         </div>
       </button>
@@ -2024,7 +2108,7 @@ export default function App() {
           className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
         >
           <UserCircle2 className="w-3.5 h-3.5 text-blue-700 shrink-0" />
-          <span className="truncate">আমার প্রোফাইল</span>
+          <span className="truncate">{t('আমার প্রোফাইল', 'My Profile')}</span>
         </button>
         <button
           type="button"
@@ -2035,7 +2119,7 @@ export default function App() {
           className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
         >
           <IdCard className="w-3.5 h-3.5 text-blue-700 shrink-0" />
-          <span className="truncate">আমার বায়োডাটা</span>
+          <span className="truncate">{t('আমার বায়োডাটা', 'My Bio-Data')}</span>
         </button>
       </div>
 
@@ -2045,7 +2129,7 @@ export default function App() {
         className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 transition-all duration-150 active:scale-[0.98] cursor-pointer"
       >
         <LogOut className="w-3.5 h-3.5" />
-        <span>লগ আউট</span>
+        <span>{t('লগ আউট', 'Sign Out')}</span>
       </button>
     </div>
   );
@@ -2065,7 +2149,7 @@ export default function App() {
               </span>
             </div>
             <span className="text-[11px] font-semibold text-blue-800 whitespace-nowrap">
-              {ROLE_LABEL_BN[trustedRole]}
+              {localizeRole(trustedRole, lang)}
             </span>
           </div>
 
@@ -2141,14 +2225,17 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              <LanguageToggle compact />
               <button
                 type="button"
                 onClick={() => setProfileModalOpen(true)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <UserCircle2 className="w-3.5 h-3.5 text-blue-700" />
-                <span className="hidden sm:inline">আমার প্রোফাইল</span>
-                <span className="sm:hidden">প্রোফাইল</span>
+                <span className="hidden sm:inline">
+                  {t('আমার প্রোফাইল', 'My Profile')}
+                </span>
+                <span className="sm:hidden">{t('প্রোফাইল', 'Profile')}</span>
               </button>
               <button
                 type="button"
@@ -2159,7 +2246,9 @@ export default function App() {
                 <RefreshCw
                   className={`w-3.5 h-3.5 ${workspaceLoading ? 'animate-spin' : ''}`}
                 />
-                রিফ্রেশ
+                <span className="hidden sm:inline">
+                  {t('রিফ্রেশ', 'Refresh')}
+                </span>
               </button>
             </div>
           </header>
@@ -2179,10 +2268,16 @@ export default function App() {
                   <UserCheck className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
                   <div>
                     <p className="font-semibold">
-                      আপনার শিক্ষক প্রোফাইল ও বায়োডাটা ডাটাবেসে সংরক্ষিত হয়েছে
+                      {t(
+                        'আপনার শিক্ষক প্রোফাইল ও বায়োডাটা ডাটাবেসে সংরক্ষিত হয়েছে',
+                        'Your faculty profile & bio-data have been saved',
+                      )}
                     </p>
                     <p className="text-xs text-blue-800 mt-0.5">
-                      ক্যাম্পাস অ্যাডমিন অনুমোদন করলে আপনার জন্য পূর্ণ শিক্ষক প্যানেল (নোটিশ পোস্ট ও ক্লাস রুটিন) সক্রিয় হবে। ততক্ষণ পর্যন্ত ক্যাম্পাস ডিরেক্টরিতে আপনার প্রোফাইল দৃশ্যমান থাকবে।
+                      {t(
+                        'ক্যাম্পাস অ্যাডমিন অনুমোদন করলে আপনার জন্য পূর্ণ শিক্ষক প্যানেল (নোটিশ পোস্ট ও ক্লাস রুটিন) সক্রিয় হবে। ততক্ষণ পর্যন্ত ক্যাম্পাস ডিরেক্টরিতে আপনার প্রোফাইল দৃশ্যমান থাকবে।',
+                        'Your full Faculty Panel (posting notices & class routines) will unlock once approved by a Campus Admin. Meanwhile, your profile is listed in the Campus Directory.',
+                      )}
                     </p>
                   </div>
                 </div>

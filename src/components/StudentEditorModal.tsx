@@ -19,22 +19,12 @@ import {
 } from '../lib/studentDirectory';
 import { AvatarBadge } from './BioDataModal';
 import { useToast } from './ToastProvider';
-
-const SEMESTER_BN: Record<SemesterType, string> = {
-  '1st Semester': '১ম সেমিস্টার',
-  '2nd Semester': '২য় সেমিস্টার',
-  '3rd Semester': '৩য় সেমিস্টার',
-  '4th Semester': '৪র্থ সেমিস্টার',
-  '5th Semester': '৫ম সেমিস্টার',
-  '6th Semester': '৬ষ্ঠ সেমিস্টার',
-  '7th Semester': '৭ম সেমিস্টার',
-  '8th Semester': '৮ম সেমিস্টার',
-};
-
-const SHIFT_BN: Record<string, string> = {
-  '1st Shift': '১ম শিফট',
-  '2nd Shift': '২য় শিফট',
-};
+import {
+  localizeDepartment,
+  localizeSemester,
+  localizeShift,
+  useLanguage,
+} from '../lib/i18n';
 
 export interface StudentEditorDefaults {
   department?: BspiDepartmentName;
@@ -67,6 +57,7 @@ export function StudentEditorModal({
   onDeleted,
 }: StudentEditorModalProps) {
   const { showToast } = useToast();
+  const { lang, t } = useLanguage();
 
   const [fullName, setFullName] = useState('');
   const [rollNumber, setRollNumber] = useState('');
@@ -171,7 +162,11 @@ export function StudentEditorModal({
       const compressed = await compressProfileImage(file);
       setPhotoUrl(compressed);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'ছবি প্রসেস করা যায়নি।');
+      setError(
+        err instanceof Error
+          ? err.message
+          : t('ছবি প্রসেস করা যায়নি।', 'Failed to process image.'),
+      );
     } finally {
       setUploadingPhoto(false);
       e.target.value = '';
@@ -183,7 +178,12 @@ export function StudentEditorModal({
     const cleanName = fullName.trim().slice(0, 120);
     const cleanRoll = rollNumber.trim().slice(0, 40);
     if (!cleanName || !cleanRoll) {
-      setError('শিক্ষার্থীর নাম এবং বোর্ড রোল নম্বর আবশ্যক।');
+      setError(
+        t(
+          'শিক্ষার্থীর নাম এবং বোর্ড রোল নম্বর আবশ্যক।',
+          'Student name and board roll number are required.',
+        ),
+      );
       return;
     }
 
@@ -214,15 +214,21 @@ export function StudentEditorModal({
       });
       showToast({
         type: 'success',
-        title: student ? 'শিক্ষার্থীর তথ্য আপডেট হয়েছে' : 'নতুন শিক্ষার্থী যুক্ত হয়েছে',
-        description: `${cleanName} · রোল ${cleanRoll}`,
+        title: student
+          ? t('শিক্ষার্থীর তথ্য আপডেট হয়েছে', 'Student details updated')
+          : t('নতুন শিক্ষার্থী যুক্ত হয়েছে', 'New student added'),
+        description: `${cleanName} · ${t('রোল', 'Roll')} ${cleanRoll}`,
       });
       onSaved?.(savedId);
       onClose();
     } catch (err) {
       const msg = formatFirebaseError(err);
       setError(msg);
-      showToast({ type: 'error', title: 'সংরক্ষণ ব্যর্থ হয়েছে', description: msg });
+      showToast({
+        type: 'error',
+        title: t('সংরক্ষণ ব্যর্থ হয়েছে', 'Failed to save'),
+        description: msg,
+      });
     } finally {
       setSaving(false);
     }
@@ -236,15 +242,19 @@ export function StudentEditorModal({
       await deleteStudentDirectoryRecord(student.id);
       showToast({
         type: 'info',
-        title: 'শিক্ষার্থীর তথ্য মুছে ফেলা হয়েছে',
-        description: `${student.full_name} · রোল ${student.roll_number}`,
+        title: t('শিক্ষার্থীর তথ্য মুছে ফেলা হয়েছে', 'Student record deleted'),
+        description: `${student.full_name} · ${t('রোল', 'Roll')} ${student.roll_number}`,
       });
       onDeleted?.(student.id);
       onClose();
     } catch (err) {
       const msg = formatFirebaseError(err);
       setError(msg);
-      showToast({ type: 'error', title: 'মুছতে ব্যর্থ হয়েছে', description: msg });
+      showToast({
+        type: 'error',
+        title: t('মুছতে ব্যর্থ হয়েছে', 'Failed to delete'),
+        description: msg,
+      });
     } finally {
       setDeleting(false);
     }
@@ -273,8 +283,8 @@ export function StudentEditorModal({
             )}
             <h2 id="student-editor-title">
               {student
-                ? 'শিক্ষার্থীর তথ্য ও বায়োডাটা সম্পাদনা'
-                : 'নতুন শিক্ষার্থী যুক্ত করুন'}
+                ? t('শিক্ষার্থীর তথ্য ও বায়োডাটা সম্পাদনা', 'Edit Student Bio-Data')
+                : t('নতুন শিক্ষার্থী যুক্ত করুন', 'Add New Student')}
             </h2>
           </div>
           <button
@@ -282,7 +292,7 @@ export function StudentEditorModal({
             disabled={busy}
             onClick={onClose}
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer disabled:opacity-50"
-            aria-label="বন্ধ করুন"
+            aria-label={t('বন্ধ করুন', 'Close')}
           >
             <X className="w-4 h-4" />
           </button>
@@ -305,15 +315,22 @@ export function StudentEditorModal({
               />
               <div className="flex-1 min-w-0">
                 <p className="text-xs font-semibold text-slate-900">
-                  শিক্ষার্থীর প্রোফাইল ছবি (ঐচ্ছিক)
+                  {t('শিক্ষার্থীর প্রোফাইল ছবি (ঐচ্ছিক)', 'Student Profile Photo (Optional)')}
                 </p>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  স্পষ্ট পাসপোর্ট/প্রোফাইল ছবি দিলে ডিরেক্টরি কার্ডে প্রদর্শিত হবে।
+                  {t(
+                    'স্পষ্ট পাসপোর্ট/প্রোফাইল ছবি দিলে ডিরেক্টরি কার্ডে প্রদর্শিত হবে।',
+                    'A clear passport/profile photo will appear on directory cards.',
+                  )}
                 </p>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">
                     <Camera className="w-3.5 h-3.5 text-blue-700" />
-                    <span>{uploadingPhoto ? 'প্রসেস হচ্ছে...' : 'ছবি নির্বাচন'}</span>
+                    <span>
+                      {uploadingPhoto
+                        ? t('প্রসেস হচ্ছে...', 'Processing...')
+                        : t('ছবি নির্বাচন', 'Choose Photo')}
+                    </span>
                     <input
                       type="file"
                       accept="image/jpeg,image/png,image/webp"
@@ -329,7 +346,7 @@ export function StudentEditorModal({
                       onClick={() => setPhotoUrl('')}
                       className="text-xs font-medium text-red-700 hover:underline cursor-pointer"
                     >
-                      ছবি মুছুন
+                      {t('ছবি মুছুন', 'Remove Photo')}
                     </button>
                   )}
                 </div>
@@ -339,7 +356,7 @@ export function StudentEditorModal({
             {/* Identity Fields */}
             <div className="space-y-3">
               <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                প্রাথমিক পরিচয়
+                {t('প্রাথমিক পরিচয়', 'Basic Identity')}
               </h3>
               <div className="grid sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
@@ -347,7 +364,7 @@ export function StudentEditorModal({
                     htmlFor="st-editor-name"
                     className="block text-xs font-semibold text-slate-700 mb-1"
                   >
-                    পুরো নাম <span className="text-red-600">*</span>
+                    {t('পুরো নাম', 'Full Name')} <span className="text-red-600">*</span>
                   </label>
                   <input
                     id="st-editor-name"
@@ -356,7 +373,7 @@ export function StudentEditorModal({
                     maxLength={120}
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
-                    placeholder="যেমন: Md. Tariqul Islam"
+                    placeholder={t('যেমন: Md. Tariqul Islam', 'e.g. Md. Tariqul Islam')}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                   />
                 </div>
@@ -366,7 +383,7 @@ export function StudentEditorModal({
                     htmlFor="st-editor-roll"
                     className="block text-xs font-semibold text-slate-700 mb-1"
                   >
-                    বোর্ড রোল নম্বর <span className="text-red-600">*</span>
+                    {t('বোর্ড রোল নম্বর', 'Board Roll Number')} <span className="text-red-600">*</span>
                   </label>
                   <input
                     id="st-editor-roll"
@@ -375,7 +392,7 @@ export function StudentEditorModal({
                     maxLength={40}
                     value={rollNumber}
                     onChange={(e) => setRollNumber(e.target.value)}
-                    placeholder="যেমন: 884885"
+                    placeholder={t('যেমন: 884885', 'e.g. 884885')}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                   />
                 </div>
@@ -385,7 +402,7 @@ export function StudentEditorModal({
             {/* Academic Fields */}
             <div className="space-y-3 pt-2 border-t border-slate-200/80">
               <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                একাডেমিক ও শিফট তথ্য
+                {t('একাডেমিক ও শিফট তথ্য', 'Academic & Shift Info')}
               </h3>
               <div className="grid sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
@@ -393,7 +410,7 @@ export function StudentEditorModal({
                     htmlFor="st-editor-dept"
                     className="block text-xs font-semibold text-slate-700 mb-1"
                   >
-                    টেকনোলজি / ডিপার্টমেন্ট <span className="text-red-600">*</span>
+                    {t('টেকনোলজি / ডিপার্টমেন্ট', 'Technology / Department')} <span className="text-red-600">*</span>
                   </label>
                   <select
                     id="st-editor-dept"
@@ -405,7 +422,7 @@ export function StudentEditorModal({
                   >
                     {BSPI_DEPARTMENTS.map((d) => (
                       <option key={d} value={d}>
-                        {d}
+                        {localizeDepartment(d, lang)}
                       </option>
                     ))}
                   </select>
@@ -416,7 +433,7 @@ export function StudentEditorModal({
                     htmlFor="st-editor-shift"
                     className="block text-xs font-semibold text-slate-700 mb-1"
                   >
-                    শিফট <span className="text-red-600">*</span>
+                    {t('শিফট', 'Shift')} <span className="text-red-600">*</span>
                   </label>
                   <select
                     id="st-editor-shift"
@@ -426,7 +443,7 @@ export function StudentEditorModal({
                   >
                     {SHIFTS.map((s) => (
                       <option key={s} value={s}>
-                        {SHIFT_BN[s] ?? s}
+                        {localizeShift(s, lang)}
                       </option>
                     ))}
                   </select>
@@ -437,7 +454,7 @@ export function StudentEditorModal({
                     htmlFor="st-editor-sem"
                     className="block text-xs font-semibold text-slate-700 mb-1"
                   >
-                    সেমিস্টার <span className="text-red-600">*</span>
+                    {t('সেমিস্টার', 'Semester')} <span className="text-red-600">*</span>
                   </label>
                   <select
                     id="st-editor-sem"
@@ -449,7 +466,7 @@ export function StudentEditorModal({
                   >
                     {SEMESTERS.map((sem) => (
                       <option key={sem} value={sem}>
-                        {SEMESTER_BN[sem]}
+                        {localizeSemester(sem, lang)}
                       </option>
                     ))}
                   </select>
@@ -460,7 +477,7 @@ export function StudentEditorModal({
                     htmlFor="st-editor-section"
                     className="block text-xs font-semibold text-slate-700 mb-1"
                   >
-                    সেকশন
+                    {t('সেকশন', 'Section')}
                   </label>
                   <input
                     id="st-editor-section"
@@ -469,7 +486,7 @@ export function StudentEditorModal({
                     maxLength={20}
                     value={section}
                     onChange={(e) => setSection(e.target.value)}
-                    placeholder="যেমন: A / B"
+                    placeholder={t('যেমন: A / B', 'e.g. A / B')}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                   />
                   <datalist id="bspi-section-suggestions">
@@ -485,7 +502,7 @@ export function StudentEditorModal({
                     htmlFor="st-editor-session"
                     className="block text-xs font-semibold text-slate-700 mb-1"
                   >
-                    সেশন
+                    {t('সেশন', 'Session')}
                   </label>
                   <input
                     id="st-editor-session"
@@ -493,7 +510,7 @@ export function StudentEditorModal({
                     maxLength={30}
                     value={session}
                     onChange={(e) => setSession(e.target.value)}
-                    placeholder="যেমন: 2023-24"
+                    placeholder={t('যেমন: 2023-24', 'e.g. 2023-24')}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                   />
                 </div>
@@ -503,7 +520,7 @@ export function StudentEditorModal({
                     htmlFor="st-editor-batch"
                     className="block text-xs font-semibold text-slate-700 mb-1"
                   >
-                    ব্যাচ (ঐচ্ছিক)
+                    {t('ব্যাচ (ঐচ্ছিক)', 'Batch (Optional)')}
                   </label>
                   <input
                     id="st-editor-batch"
@@ -511,7 +528,7 @@ export function StudentEditorModal({
                     maxLength={30}
                     value={batch}
                     onChange={(e) => setBatch(e.target.value)}
-                    placeholder="যেমন: ২০২৩"
+                    placeholder={t('যেমন: ২০২৩', 'e.g. 2023')}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                   />
                 </div>
@@ -521,7 +538,8 @@ export function StudentEditorModal({
                     htmlFor="st-editor-reg"
                     className="block text-xs font-semibold text-slate-700 mb-1"
                   >
-                    রেজিস্ট্রেশন নম্বর {loadingPrivate ? '(লোড হচ্ছে...)' : ''}
+                    {t('রেজিস্ট্রেশন নম্বর', 'Registration Number')}{' '}
+                    {loadingPrivate ? t('(লোড হচ্ছে...)', '(Loading...)') : ''}
                   </label>
                   <input
                     id="st-editor-reg"
@@ -529,7 +547,7 @@ export function StudentEditorModal({
                     maxLength={40}
                     value={registrationNumber}
                     onChange={(e) => setRegistrationNumber(e.target.value)}
-                    placeholder="যেমন: 1502376575"
+                    placeholder={t('যেমন: 1502376575', 'e.g. 1502376575')}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                   />
                 </div>
@@ -539,7 +557,7 @@ export function StudentEditorModal({
                     htmlFor="st-editor-blood"
                     className="block text-xs font-semibold text-slate-700 mb-1"
                   >
-                    রক্তের গ্রুপ
+                    {t('রক্তের গ্রুপ', 'Blood Group')}
                   </label>
                   <select
                     id="st-editor-blood"
@@ -547,7 +565,7 @@ export function StudentEditorModal({
                     onChange={(e) => setBloodGroup(e.target.value)}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                   >
-                    <option value="">নির্বাচন করুন</option>
+                    <option value="">{t('নির্বাচন করুন', 'Select')}</option>
                     {BLOOD_GROUPS.map((bg) => (
                       <option key={bg} value={bg}>
                         {bg}
@@ -561,7 +579,7 @@ export function StudentEditorModal({
             {/* Private Contact Details */}
             <div className="space-y-3 pt-2 border-t border-slate-200/80">
               <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                যোগাযোগ ও পরিচিতি (প্রাইভেসি সুরক্ষিত)
+                {t('যোগাযোগ ও পরিচিতি (প্রাইভেসি সুরক্ষিত)', 'Contact & Bio (Privacy Protected)')}
               </h3>
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
@@ -569,7 +587,7 @@ export function StudentEditorModal({
                     htmlFor="st-editor-phone"
                     className="block text-xs font-semibold text-slate-700 mb-1"
                   >
-                    মোবাইল নম্বর
+                    {t('মোবাইল নম্বর', 'Mobile Number')}
                   </label>
                   <input
                     id="st-editor-phone"
@@ -587,7 +605,7 @@ export function StudentEditorModal({
                     htmlFor="st-editor-email"
                     className="block text-xs font-semibold text-slate-700 mb-1"
                   >
-                    ইমেইল ঠিকানা
+                    {t('ইমেইল ঠিকানা', 'Email Address')}
                   </label>
                   <input
                     id="st-editor-email"
@@ -605,7 +623,7 @@ export function StudentEditorModal({
                     htmlFor="st-editor-bio"
                     className="block text-xs font-semibold text-slate-700 mb-1"
                   >
-                    ঠিকানা বা সংক্ষিপ্ত পরিচিতি (ঐচ্ছিক)
+                    {t('ঠিকানা বা সংক্ষিপ্ত পরিচিতি (ঐচ্ছিক)', 'Address or Short Bio (Optional)')}
                   </label>
                   <textarea
                     id="st-editor-bio"
@@ -613,7 +631,10 @@ export function StudentEditorModal({
                     maxLength={500}
                     value={bio}
                     onChange={(e) => setBio(e.target.value)}
-                    placeholder="ক্যাম্পাস পরিচিতি, জেলা বা আগ্রহের বিষয়..."
+                    placeholder={t(
+                      'ক্যাম্পাস পরিচিতি, জেলা বা আগ্রহের বিষয়...',
+                      'Campus introduction, home district, or interests...',
+                    )}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                   />
                 </div>
@@ -634,7 +655,9 @@ export function StudentEditorModal({
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 cursor-pointer disabled:opacity-50"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
-                      <span>{deleting ? 'মুছছে...' : 'নিশ্চিত ডিলিট'}</span>
+                      <span>
+                        {deleting ? t('মুছছে...', 'Deleting...') : t('নিশ্চিত ডিলিট', 'Confirm Delete')}
+                      </span>
                     </button>
                     <button
                       type="button"
@@ -642,7 +665,7 @@ export function StudentEditorModal({
                       onClick={() => setConfirmingDelete(false)}
                       className="text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
                     >
-                      বাতিল
+                      {t('বাতিল', 'Cancel')}
                     </button>
                   </div>
                 ) : (
@@ -653,7 +676,7 @@ export function StudentEditorModal({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-200 bg-white text-xs font-semibold text-red-700 hover:bg-red-50 cursor-pointer disabled:opacity-50"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                    <span>ডিলিট</span>
+                    <span>{t('ডিলিট', 'Delete')}</span>
                   </button>
                 )
               )}
@@ -666,7 +689,7 @@ export function StudentEditorModal({
                 onClick={onClose}
                 className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
               >
-                বাতিল
+                {t('বাতিল', 'Cancel')}
               </button>
               <button
                 type="submit"
@@ -676,10 +699,10 @@ export function StudentEditorModal({
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 <span>
                   {saving
-                    ? 'সেভ হচ্ছে...'
+                    ? t('সেভ হচ্ছে...', 'Saving...')
                     : student
-                      ? 'পরিবর্তন সেভ করুন'
-                      : 'শিক্ষার্থী যুক্ত করুন'}
+                      ? t('পরিবর্তন সেভ করুন', 'Save Changes')
+                      : t('শিক্ষার্থী যুক্ত করুন', 'Add Student')}
                 </span>
               </button>
             </div>

@@ -30,6 +30,12 @@ import {
   StudentEditorModal,
   type StudentEditorDefaults,
 } from './StudentEditorModal';
+import {
+  localizeDepartment,
+  localizeSemester,
+  localizeShift,
+  useLanguage,
+} from '../lib/i18n';
 
 interface StudentDirectoryPanelProps {
   profile: UserProfile;
@@ -41,29 +47,13 @@ interface StudentDirectoryPanelProps {
 
 type ViewMode = 'card' | 'table';
 
-const DEPT_DISPLAY_BN: Record<BspiDepartmentName, string> = {
-  'Computer Science & Technology': 'Computer Science & Technology (85)',
-  'Electrical Technology': 'Electrical Technology (67)',
-  'Mechanical Technology': 'Mechanical Technology (70)',
-  'Automobile Technology': 'Automobile Technology (62)',
-  'Construction Technology': 'Construction Technology (88)',
-  'Civil (Wood) Technology': 'Civil (Wood) Technology (65)',
-};
-
-const SEMESTER_BN: Record<SemesterType, string> = {
-  '1st Semester': '১ম সেমিস্টার',
-  '2nd Semester': '২য় সেমিস্টার',
-  '3rd Semester': '৩য় সেমিস্টার',
-  '4th Semester': '৪র্থ সেমিস্টার',
-  '5th Semester': '৫ম সেমিস্টার',
-  '6th Semester': '৬ষ্ঠ সেমিস্টার',
-  '7th Semester': '৭ম সেমিস্টার',
-  '8th Semester': '৮ম সেমিস্টার',
-};
-
-const SHIFT_BN: Record<string, string> = {
-  '1st Shift': '১ম শিফট',
-  '2nd Shift': '২য় শিফট',
+const DEPT_TECH_CODE: Record<BspiDepartmentName, string> = {
+  'Computer Science & Technology': '85',
+  'Electrical Technology': '67',
+  'Mechanical Technology': '70',
+  'Automobile Technology': '62',
+  'Construction Technology': '88',
+  'Civil (Wood) Technology': '65',
 };
 
 export function StudentDirectoryPanel({
@@ -73,6 +63,7 @@ export function StudentDirectoryPanel({
   onNavigate,
   onSelectBioTarget,
 }: StudentDirectoryPanelProps) {
+  const { lang, t } = useLanguage();
   const [deptFilter, setDeptFilter] = useState<string>('All');
   const [semesterFilter, setSemesterFilter] = useState<string>('All');
   const [shiftFilter, setShiftFilter] = useState<string>('All');
@@ -185,13 +176,19 @@ export function StudentDirectoryPanel({
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-slate-200/80">
         <div className="min-w-0 flex-1">
           <p className="text-xs font-medium text-slate-500">
-            {BSPI_INSTITUTE.fullNameBn} · ক্যাম্পাস ডিরেক্টরি
+            {t(
+              `${BSPI_INSTITUTE.fullNameBn} · ক্যাম্পাস ডিরেক্টরি`,
+              `${BSPI_INSTITUTE.fullName} · Campus Directory`,
+            )}
           </p>
           <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-            শিক্ষার্থী ডিরেক্টরি
+            {t('শিক্ষার্থী ডিরেক্টরি', 'Student Directory')}
           </h1>
           <p className="mt-1.5 text-sm text-slate-600 max-w-2xl">
-            BSPI-এর ৬টি নির্ধারিত টেকনোলজি, সেমিস্টার, শিফট, ব্যাচ ও সেকশন অনুযায়ী রোল সিরিয়াল অনুসারে শিক্ষার্থীদের তালিকা দেখুন।
+            {t(
+              'BSPI-এর ৬টি নির্ধারিত টেকনোলজি, সেমিস্টার, শিফট, ব্যাচ ও সেকশন অনুযায়ী রোল সিরিয়াল অনুসারে শিক্ষার্থীদের তালিকা দেখুন।',
+              'Browse BSPI students sorted by roll serial across the 6 technologies, semesters, shifts, batches, and sections.',
+            )}
           </p>
         </div>
 
@@ -207,7 +204,7 @@ export function StudentDirectoryPanel({
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>+ নতুন শিক্ষার্থী</span>
+                <span>{t('নতুন শিক্ষার্থী', 'Add Student')}</span>
               </button>
               <button
                 type="button"
@@ -217,8 +214,8 @@ export function StudentDirectoryPanel({
                 <Upload className="w-3.5 h-3.5 text-blue-700" />
                 <span>
                   {profile.role === 'admin'
-                    ? 'অ্যাডমিন প্যানেল'
-                    : 'ম্যানেজার কন্ট্রোল'}
+                    ? t('অ্যাডমিন প্যানেল', 'Admin Panel')
+                    : t('ম্যানেজার কন্ট্রোল', 'Manager Controls')}
                 </span>
               </button>
             </>
@@ -228,21 +225,29 @@ export function StudentDirectoryPanel({
             onClick={() => onNavigate('teacher-directory')}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <span>শিক্ষক ডিরেক্টরি</span>
+            <span>{t('শিক্ষক ডিরেক্টরি', 'Teacher Directory')}</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
 
       {/* 6 BSPI Technologies Quick Tabs */}
-      <section aria-label="টেকনোলজি নির্বাচন" className="bg-white/95 border border-slate-200/90 rounded-2xl p-4 space-y-4">
+      <section
+        aria-label={t('টেকনোলজি নির্বাচন', 'Technology selector')}
+        className="bg-white/95 border border-slate-200/90 rounded-2xl p-4 space-y-4"
+      >
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
             <Building2 className="w-4 h-4 text-blue-700 shrink-0" />
-            <span>টেকনোলজি ভিত্তিক ফিল্টার (৬টি টেকনোলজি)</span>
+            <span>
+              {t(
+                'টেকনোলজি ভিত্তিক ফিল্টার (৬টি টেকনোলজি)',
+                'Filter by Technology (6 Technologies)',
+              )}
+            </span>
           </div>
           <span className="text-xs font-mono font-semibold text-slate-600 tabular-nums">
-            মোট {campusStudents.length} জন
+            {t(`মোট ${campusStudents.length} জন`, `${campusStudents.length} Total`)}
           </span>
         </div>
 
@@ -256,7 +261,7 @@ export function StudentDirectoryPanel({
                 : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
             }`}
           >
-            সকল টেকনোলজি ({campusStudents.length})
+            {t('সকল টেকনোলজি', 'All Technologies')} ({campusStudents.length})
           </button>
           {BSPI_DEPARTMENTS.map((dept) => {
             const count = deptCounts.get(dept) ?? 0;
@@ -272,7 +277,7 @@ export function StudentDirectoryPanel({
                     : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50 hover:border-slate-300'
                 }`}
               >
-                {DEPT_DISPLAY_BN[dept]} · {count}
+                {localizeDepartment(dept, lang)} ({DEPT_TECH_CODE[dept]}) · {count}
               </button>
             );
           })}
@@ -286,7 +291,10 @@ export function StudentDirectoryPanel({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="নাম বা রোল নম্বর দিয়ে খুঁজুন..."
+              placeholder={t(
+                'নাম বা রোল নম্বর দিয়ে খুঁজুন...',
+                'Search by name or roll number...',
+              )}
               className="w-full pl-8 pr-8 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
             />
             {searchQuery && (
@@ -294,7 +302,7 @@ export function StudentDirectoryPanel({
                 type="button"
                 onClick={() => setSearchQuery('')}
                 className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer"
-                aria-label="সার্চ মুছুন"
+                aria-label={t('সার্চ মুছুন', 'Clear search')}
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -302,57 +310,57 @@ export function StudentDirectoryPanel({
           </div>
 
           <select
-            aria-label="সেমিস্টার ফিল্টার"
+            aria-label={t('সেমিস্টার ফিল্টার', 'Filter by semester')}
             value={semesterFilter}
             onChange={(e) => setSemesterFilter(e.target.value)}
             className="lg:col-span-2 px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
           >
-            <option value="All">সব সেমিস্টার</option>
+            <option value="All">{t('সব সেমিস্টার', 'All Semesters')}</option>
             {SEMESTERS.map((sem) => (
               <option key={sem} value={sem}>
-                {SEMESTER_BN[sem]}
+                {localizeSemester(sem, lang)}
               </option>
             ))}
           </select>
 
           <select
-            aria-label="শিফট ফিল্টার"
+            aria-label={t('শিফট ফিল্টার', 'Filter by shift')}
             value={shiftFilter}
             onChange={(e) => setShiftFilter(e.target.value)}
             className="lg:col-span-2 px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
           >
-            <option value="All">সব শিফট</option>
+            <option value="All">{t('সব শিফট', 'All Shifts')}</option>
             {SHIFTS.map((s) => (
               <option key={s} value={s}>
-                {SHIFT_BN[s] ?? s}
+                {localizeShift(s, lang)}
               </option>
             ))}
           </select>
 
           <select
-            aria-label="ব্যাচ ফিল্টার"
+            aria-label={t('ব্যাচ বা সেশন ফিল্টার', 'Filter by batch or session')}
             value={batchFilter}
             onChange={(e) => setBatchFilter(e.target.value)}
             className="lg:col-span-2 px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
           >
-            <option value="All">সব ব্যাচ</option>
+            <option value="All">{t('সব ব্যাচ / সেশন', 'All Batches / Sessions')}</option>
             {batchOptions.map((batchVal) => (
               <option key={batchVal} value={batchVal}>
-                ব্যাচ: {batchVal}
+                {batchVal}
               </option>
             ))}
           </select>
 
           <select
-            aria-label="সেকশন ফিল্টার"
+            aria-label={t('সেকশন ফিল্টার', 'Filter by section')}
             value={sectionFilter}
             onChange={(e) => setSectionFilter(e.target.value)}
             className="lg:col-span-2 px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
           >
-            <option value="All">সব সেকশন</option>
+            <option value="All">{t('সব সেকশন', 'All Sections')}</option>
             {sectionOptions.map((sec) => (
               <option key={sec} value={sec}>
-                সেকশন: {sec}
+                {t(`সেকশন: ${sec}`, `Section: ${sec}`)}
               </option>
             ))}
           </select>
@@ -362,12 +370,20 @@ export function StudentDirectoryPanel({
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
             <span className="font-semibold text-slate-900 tabular-nums">
-              {filteredStudents.length} জন শিক্ষার্থী (রোল সিরিয়াল অনুযায়ী)
+              {t(
+                `${filteredStudents.length} জন শিক্ষার্থী (রোল সিরিয়াল অনুযায়ী)`,
+                `${filteredStudents.length} students (sorted by roll serial)`,
+              )}
             </span>
             {profile.role === 'student' && (
               <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                <span>ব্যক্তিগত যোগাযোগ ও রেজিস্ট্রেশন তথ্য সুরক্ষিত</span>
+                <span>
+                  {t(
+                    'ব্যক্তিগত যোগাযোগ ও রেজিস্ট্রেশন তথ্য সুরক্ষিত',
+                    'Personal contact & registration data protected',
+                  )}
+                </span>
               </span>
             )}
             {hasFilters && (
@@ -377,14 +393,14 @@ export function StudentDirectoryPanel({
                 className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline cursor-pointer whitespace-nowrap"
               >
                 <RotateCcw className="w-3 h-3" />
-                <span>ফিল্টার রিসেট</span>
+                <span>{t('ফিল্টার রিসেট', 'Reset filters')}</span>
               </button>
             )}
           </div>
 
           <div
             role="group"
-            aria-label="ভিউ মোড পরিবর্তন"
+            aria-label={t('ভিউ মোড পরিবর্তন', 'Switch view mode')}
             className="inline-flex items-center p-1 bg-slate-100 rounded-lg border border-slate-200/80"
           >
             <button
@@ -397,7 +413,7 @@ export function StudentDirectoryPanel({
               }`}
             >
               <LayoutGrid className="w-3.5 h-3.5 text-blue-700" />
-              <span>কার্ড ভিউ</span>
+              <span>{t('কার্ড ভিউ', 'Card View')}</span>
             </button>
             <button
               type="button"
@@ -409,7 +425,7 @@ export function StudentDirectoryPanel({
               }`}
             >
               <Table2 className="w-3.5 h-3.5 text-blue-700" />
-              <span>টেবিল ভিউ</span>
+              <span>{t('টেবিল ভিউ', 'Table View')}</span>
             </button>
           </div>
         </div>
@@ -420,17 +436,20 @@ export function StudentDirectoryPanel({
         <div className="bg-white/95 border border-slate-200/90 rounded-2xl p-12 text-center space-y-3">
           <div className="w-8 h-8 border-2 border-blue-700 border-t-transparent rounded-full animate-spin mx-auto" />
           <p className="text-sm font-medium text-slate-600">
-            শিক্ষার্থী ডিরেক্টরি লোড হচ্ছে...
+            {t('শিক্ষার্থী ডিরেক্টরি লোড হচ্ছে...', 'Loading student directory...')}
           </p>
         </div>
       ) : filteredStudents.length === 0 ? (
         <div className="bg-white/95 border border-slate-200/90 rounded-2xl p-12 text-center space-y-2.5">
           <Users className="w-8 h-8 text-slate-300 mx-auto" />
           <p className="text-base font-bold text-slate-800">
-            কোনো শিক্ষার্থী খুঁজে পাওয়া যায়নি
+            {t('কোনো শিক্ষার্থী খুঁজে পাওয়া যায়নি', 'No students found')}
           </p>
           <p className="text-xs text-slate-500 max-w-md mx-auto">
-            নির্বাচিত টেকনোলজি, সেমিস্টার, শিফট, ব্যাচ বা সার্চ কিওয়ার্ড পরিবর্তন করে আবার চেষ্টা করুন।
+            {t(
+              'নির্বাচিত টেকনোলজি, সেমিস্টার, শিফট, ব্যাচ বা সার্চ কিওয়ার্ড পরিবর্তন করে আবার চেষ্টা করুন।',
+              'Try changing the selected technology, semester, shift, batch, or search keyword.',
+            )}
           </p>
           {hasFilters && (
             <button
@@ -439,14 +458,13 @@ export function StudentDirectoryPanel({
               className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>সব ফিল্টার রিসেট করুন</span>
+              <span>{t('সব ফিল্টার রিসেট করুন', 'Reset All Filters')}</span>
             </button>
           )}
         </div>
       ) : viewMode === 'card' ? (
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredStudents.slice(0, 240).map((student) => {
-            const batchDisplay = student.batch || student.session;
             return (
               <div
                 key={student.id}
@@ -469,11 +487,11 @@ export function StudentDirectoryPanel({
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-mono font-bold text-blue-800 tabular-nums">
-                      রোল: {student.roll_number}
+                      {t('রোল', 'Roll')}: {student.roll_number}
                     </span>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap">
-                        {SHIFT_BN[student.shift] ?? student.shift}
+                        {localizeShift(student.shift, lang)}
                       </span>
                       {canManageStudents && (
                         <button
@@ -484,11 +502,11 @@ export function StudentDirectoryPanel({
                             setEditorOpen(true);
                           }}
                           className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200 cursor-pointer"
-                          aria-label={`${student.full_name} এডিট`}
-                          title="তথ্য এডিট করুন"
+                          aria-label={t(`${student.full_name} এডিট`, `Edit ${student.full_name}`)}
+                          title={t('তথ্য এডিট করুন', 'Edit record')}
                         >
                           <Pencil className="w-3 h-3" />
-                          <span>এডিট</span>
+                          <span>{t('এডিট', 'Edit')}</span>
                         </button>
                       )}
                     </div>
@@ -497,22 +515,34 @@ export function StudentDirectoryPanel({
                     {student.full_name}
                   </h2>
                   <p className="text-xs text-slate-600 truncate mt-0.5">
-                    {student.department}
+                    {localizeDepartment(student.department, lang)}
                   </p>
                   <div className="mt-2 pt-2 border-t border-slate-200/70 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-500 tabular-nums">
                     <span className="font-medium text-slate-700">
-                      {SEMESTER_BN[student.semester] ?? student.semester}
+                      {localizeSemester(student.semester, lang)}
                     </span>
-                    {batchDisplay && (
+                    {student.batch && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span>ব্যাচ: {batchDisplay}</span>
+                        <span>
+                          {t('ব্যাচ', 'Batch')}: {student.batch}
+                        </span>
+                      </>
+                    )}
+                    {student.session && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {t('সেশন', 'Session')}: {student.session}
+                        </span>
                       </>
                     )}
                     {student.section && (
                       <>
                         <span aria-hidden="true">·</span>
-                        <span>সেকশন: {student.section}</span>
+                        <span>
+                          {t('সেকশন', 'Section')}: {student.section}
+                        </span>
                       </>
                     )}
                   </div>
@@ -527,17 +557,31 @@ export function StudentDirectoryPanel({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200/80 bg-slate-50 text-xs font-semibold text-slate-600">
-                  <th className="py-3 px-4">রোল নম্বর</th>
-                  <th className="py-3 px-4">শিক্ষার্থীর নাম</th>
-                  <th className="py-3 px-4">টেকনোলজি</th>
-                  <th className="py-3 px-4">সেমিস্টার ও শিফট</th>
-                  <th className="py-3 px-4">ব্যাচ ও সেকশন</th>
-                  <th className="py-3 px-4 text-right">প্রোফাইল</th>
+                  <th className="py-3 px-4">{t('রোল নম্বর', 'Roll Number')}</th>
+                  <th className="py-3 px-4">{t('শিক্ষার্থীর নাম', 'Student Name')}</th>
+                  <th className="py-3 px-4">{t('টেকনোলজি', 'Technology')}</th>
+                  <th className="py-3 px-4">
+                    {t('সেমিস্টার ও শিফট', 'Semester & Shift')}
+                  </th>
+                  <th className="py-3 px-4">
+                    {t('সেশন / ব্যাচ ও সেকশন', 'Session / Batch & Section')}
+                  </th>
+                  <th className="py-3 px-4 text-right">{t('প্রোফাইল', 'Profile')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/80 text-sm">
                 {filteredStudents.slice(0, 240).map((student) => {
-                  const batchDisplay = student.batch || student.session;
+                  const metaLine = [
+                    student.batch ? `${t('ব্যাচ', 'Batch')}: ${student.batch}` : '',
+                    student.session
+                      ? `${t('সেশন', 'Session')}: ${student.session}`
+                      : '',
+                    student.section
+                      ? `${t('সেকশন', 'Section')}: ${student.section}`
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
                   return (
                     <tr
                       key={student.id}
@@ -562,15 +606,14 @@ export function StudentDirectoryPanel({
                         </div>
                       </td>
                       <td className="py-2.5 px-4 text-xs text-slate-700">
-                        {student.department}
+                        {localizeDepartment(student.department, lang)}
                       </td>
                       <td className="py-2.5 px-4 text-xs text-slate-600 whitespace-nowrap tabular-nums">
-                        {SEMESTER_BN[student.semester] ?? student.semester} ·{' '}
-                        {SHIFT_BN[student.shift] ?? student.shift}
+                        {localizeSemester(student.semester, lang)} ·{' '}
+                        {localizeShift(student.shift, lang)}
                       </td>
                       <td className="py-2.5 px-4 text-xs text-slate-600 whitespace-nowrap tabular-nums">
-                        {batchDisplay || '—'}
-                        {student.section ? ` · সেকশন ${student.section}` : ''}
+                        {metaLine || t('নির্ধারিত নয়', 'Not specified')}
                       </td>
                       <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-2">
                         <button
@@ -581,7 +624,7 @@ export function StudentDirectoryPanel({
                           }}
                           className="text-xs font-semibold text-blue-700 hover:text-blue-800 cursor-pointer"
                         >
-                          দেখুন
+                          {t('দেখুন', 'View')}
                         </button>
                         {canManageStudents && (
                           <button
@@ -594,7 +637,7 @@ export function StudentDirectoryPanel({
                             className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200 cursor-pointer"
                           >
                             <Pencil className="w-3 h-3" />
-                            <span>এডিট</span>
+                            <span>{t('এডিট', 'Edit')}</span>
                           </button>
                         )}
                       </td>

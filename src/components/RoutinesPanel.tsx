@@ -45,6 +45,13 @@ import {
 } from '../types';
 import { RoutinesSkeleton } from './Skeletons';
 import { useToast } from './ToastProvider';
+import {
+  localizeDepartment,
+  localizeSemester,
+  localizeShift,
+  localizeWeekday,
+  useLanguage,
+} from '../lib/i18n';
 
 interface RoutinesPanelProps {
   profile: UserProfile;
@@ -64,6 +71,7 @@ export function RoutinesPanel({
   onClearInitialDepartment,
 }: RoutinesPanelProps) {
   const { showToast } = useToast();
+  const { lang, t } = useLanguage();
   const [now, setNow] = useState<Date>(() => new Date());
 
   const todayName = useMemo(
@@ -291,8 +299,8 @@ export function RoutinesPanel({
         }
         showToast({
           type: 'success',
-          title: 'Class slot updated',
-          description: `${day} · ${cleanSubject} (${shift})`,
+          title: t('ক্লাস স্লট আপডেট হয়েছে', 'Class slot updated'),
+          description: `${localizeWeekday(day, lang)} · ${cleanSubject} (${localizeShift(shift, lang)})`,
         });
       } else {
         try {
@@ -313,8 +321,8 @@ export function RoutinesPanel({
         }
         showToast({
           type: 'success',
-          title: 'Class routine saved',
-          description: `${day} · ${cleanSubject} · Room ${cleanRoom}`,
+          title: t('ক্লাস রুটিন সংরক্ষিত হয়েছে', 'Class routine saved'),
+          description: `${localizeWeekday(day, lang)} · ${cleanSubject} · ${t('রুম', 'Room')} ${cleanRoom}`,
         });
       }
 
@@ -323,7 +331,11 @@ export function RoutinesPanel({
     } catch (err) {
       const msg = formatFirebaseError(err);
       setError(msg);
-      showToast({ type: 'error', title: 'Save routine failed', description: msg });
+      showToast({
+        type: 'error',
+        title: t('রুটিন সংরক্ষণ ব্যর্থ হয়েছে', 'Save routine failed'),
+        description: msg,
+      });
     } finally {
       setSubmitting(false);
     }
@@ -341,13 +353,17 @@ export function RoutinesPanel({
       }
       showToast({
         type: 'info',
-        title: 'Class slot removed',
-        description: `${slot.subject} (${slot.day})`,
+        title: t('ক্লাস স্লট মুছে ফেলা হয়েছে', 'Class slot removed'),
+        description: `${slot.subject} (${localizeWeekday(slot.day, lang)})`,
       });
     } catch (err) {
       const msg = formatFirebaseError(err);
       setError(msg);
-      showToast({ type: 'error', title: 'Delete failed', description: msg });
+      showToast({
+        type: 'error',
+        title: t('মুছে ফেলা ব্যর্থ হয়েছে', 'Delete failed'),
+        description: msg,
+      });
     } finally {
       setDeletingId(null);
     }
@@ -361,8 +377,8 @@ export function RoutinesPanel({
     setSearchQuery('');
     showToast({
       type: 'info',
-      title: 'Showing your class schedule',
-      description: `${profile.department}${profile.shift ? ` · ${profile.shift}` : ''}${profile.semester ? ` · ${profile.semester}` : ''}`,
+      title: t('আপনার ক্লাস সময়সূচি দেখানো হচ্ছে', 'Showing your class schedule'),
+      description: `${localizeDepartment(profile.department, lang)}${profile.shift ? ` · ${localizeShift(profile.shift, lang)}` : ''}${profile.semester ? ` · ${localizeSemester(profile.semester, lang)}` : ''}`,
     });
   }
 
@@ -387,13 +403,19 @@ export function RoutinesPanel({
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-slate-200/80">
         <div>
           <p className="text-xs font-medium text-slate-500">
-            {BSPI_INSTITUTE.shortName} · Sunday – Thursday Academic Timetable
+            {t(
+              `${BSPI_INSTITUTE.shortName} · রবিবার – বৃহস্পতিবার একাডেমিক সময়সূচি`,
+              `${BSPI_INSTITUTE.shortName} · Sunday – Thursday Academic Timetable`,
+            )}
           </p>
           <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-            Class Routine Manager
+            {t('ক্লাস রুটিন ম্যানেজার', 'Class Routine Manager')}
           </h1>
           <p className="mt-1.5 text-sm text-slate-600 max-w-2xl">
-            Organize and filter schedules across BSPI technologies, 1st & 2nd shifts, and all 8 semesters with live session tracking.
+            {t(
+              'BSPI-এর টেকনোলজি, ১ম ও ২য় শিফট এবং ১ম থেকে ৮ম সেমিস্টারের ক্লাস রুটিন লাইভ সেশনসহ দেখুন ও পরিচালনা করুন।',
+              'Organize and filter schedules across BSPI technologies, 1st & 2nd shifts, and all 8 semesters with live session tracking.',
+            )}
           </p>
         </div>
 
@@ -404,7 +426,7 @@ export function RoutinesPanel({
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white/95 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
           >
             <CalendarDays className="w-3.5 h-3.5 text-blue-700" />
-            <span>My Class</span>
+            <span>{t('আমার ক্লাস', 'My Class')}</span>
           </button>
 
           <a
@@ -413,7 +435,7 @@ export function RoutinesPanel({
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white/95 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0"
           >
-            <span>BSPI Portal</span>
+            <span>{t('BSPI পোর্টাল', 'BSPI Portal')}</span>
             <ExternalLink className="w-3.5 h-3.5 text-slate-500" />
           </a>
 
@@ -424,7 +446,7 @@ export function RoutinesPanel({
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 text-white text-sm font-medium hover:bg-blue-800 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              Add Class Slot
+              {t('নতুন ক্লাস স্লট', 'Add Class Slot')}
             </button>
           )}
         </div>
@@ -446,9 +468,11 @@ export function RoutinesPanel({
             >
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-slate-900 flex items-center gap-2">
-                  <span>{info.label}</span>
+                  <span>{localizeShift(s, lang)}</span>
                   {activeShift && (
-                    <span className="text-blue-700 font-semibold">· Active Filter</span>
+                    <span className="text-blue-700 font-semibold">
+                      · {t('সক্রিয় ফিল্টার', 'Active Filter')}
+                    </span>
                   )}
                 </p>
                 <p className="text-xs text-slate-500 mt-0.5 truncate">{info.notes}</p>
@@ -481,21 +505,27 @@ export function RoutinesPanel({
               <Clock className="w-3.5 h-3.5 shrink-0" />
               <span>
                 {highlightedSlot.status.state === 'live'
-                  ? highlightedSlot.status.label
-                  : `Up Next · ${highlightedSlot.status.label}`}
+                  ? lang === 'bn'
+                    ? 'এখন চলমান ক্লাস'
+                    : highlightedSlot.status.label
+                  : lang === 'bn'
+                    ? `পরবর্তী ক্লাস${highlightedSlot.status.minutesUntil !== null ? ` · ${highlightedSlot.status.minutesUntil} মিনিট পর` : ''}`
+                    : `Up Next · ${highlightedSlot.status.label}`}
               </span>
               <span className="text-slate-300" aria-hidden="true">
                 ·
               </span>
               <span className="text-slate-600 font-normal">
-                {highlightedSlot.slot.shift} · {highlightedSlot.slot.semester}
+                {localizeShift(highlightedSlot.slot.shift, lang)} ·{' '}
+                {localizeSemester(highlightedSlot.slot.semester, lang)}
               </span>
             </p>
             <p className="mt-1 text-base font-bold text-slate-900 truncate">
               {highlightedSlot.slot.subject}
             </p>
             <p className="text-xs text-slate-600 mt-0.5 truncate">
-              {highlightedSlot.slot.teacher_name} · {highlightedSlot.slot.department}
+              {highlightedSlot.slot.teacher_name} ·{' '}
+              {localizeDepartment(highlightedSlot.slot.department, lang)}
             </p>
           </div>
 
@@ -504,7 +534,7 @@ export function RoutinesPanel({
               {highlightedSlot.slot.time_slot}
             </p>
             <p className="text-xs font-mono text-slate-500 mt-0.5 tabular-nums">
-              Room {highlightedSlot.slot.room}
+              {t('রুম', 'Room')} {highlightedSlot.slot.room}
             </p>
           </div>
         </div>
@@ -530,13 +560,15 @@ export function RoutinesPanel({
           >
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-slate-900">
-                {editingId ? 'Edit Class Slot' : 'Add BSPI Class Routine Slot'}
+                {editingId
+                  ? t('ক্লাস স্লট এডিট করুন', 'Edit Class Slot')
+                  : t('নতুন BSPI ক্লাস রুটিন যোগ করুন', 'Add BSPI Class Routine Slot')}
               </h2>
               <button
                 type="button"
                 onClick={() => setShowForm(false)}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
-                aria-label="Close form"
+                aria-label={t('ফর্ম বন্ধ করুন', 'Close form')}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -548,7 +580,7 @@ export function RoutinesPanel({
                   htmlFor="routine-day"
                   className="block text-xs font-medium text-slate-700 mb-1.5"
                 >
-                  Day of Week
+                  {t('বার', 'Day of Week')}
                 </label>
                 <select
                   id="routine-day"
@@ -558,7 +590,7 @@ export function RoutinesPanel({
                 >
                   {WEEKDAYS.map((d) => (
                     <option key={d} value={d}>
-                      {d}
+                      {localizeWeekday(d, lang)}
                     </option>
                   ))}
                 </select>
@@ -569,7 +601,7 @@ export function RoutinesPanel({
                   htmlFor="routine-shift"
                   className="block text-xs font-medium text-slate-700 mb-1.5"
                 >
-                  Shift
+                  {t('শিফট', 'Shift')}
                 </label>
                 <select
                   id="routine-shift"
@@ -585,7 +617,7 @@ export function RoutinesPanel({
                 >
                   {SHIFTS.map((s) => (
                     <option key={s} value={s}>
-                      {s}
+                      {localizeShift(s, lang)}
                     </option>
                   ))}
                 </select>
@@ -596,7 +628,7 @@ export function RoutinesPanel({
                   htmlFor="routine-semester"
                   className="block text-xs font-medium text-slate-700 mb-1.5"
                 >
-                  Semester
+                  {t('সেমিস্টার', 'Semester')}
                 </label>
                 <select
                   id="routine-semester"
@@ -606,7 +638,7 @@ export function RoutinesPanel({
                 >
                   {SEMESTERS.map((sem) => (
                     <option key={sem} value={sem}>
-                      {sem}
+                      {localizeSemester(sem, lang)}
                     </option>
                   ))}
                 </select>
@@ -617,7 +649,7 @@ export function RoutinesPanel({
                   htmlFor="routine-dept"
                   className="block text-xs font-medium text-slate-700 mb-1.5"
                 >
-                  Technology / Department
+                  {t('টেকনোলজি / ডিপার্টমেন্ট', 'Technology / Department')}
                 </label>
                 <select
                   id="routine-dept"
@@ -627,7 +659,7 @@ export function RoutinesPanel({
                 >
                   {availableDepartments.map((d) => (
                     <option key={d} value={d}>
-                      {d}
+                      {localizeDepartment(d, lang)}
                     </option>
                   ))}
                 </select>
@@ -638,7 +670,7 @@ export function RoutinesPanel({
                   htmlFor="routine-time"
                   className="block text-xs font-medium text-slate-700 mb-1.5"
                 >
-                  Time Slot
+                  {t('সময়সূচি', 'Time Slot')}
                 </label>
                 <input
                   id="routine-time"
@@ -657,7 +689,7 @@ export function RoutinesPanel({
                   htmlFor="routine-subject"
                   className="block text-xs font-medium text-slate-700 mb-1.5"
                 >
-                  Course / Subject
+                  {t('কোর্স / বিষয়', 'Course / Subject')}
                 </label>
                 <input
                   id="routine-subject"
@@ -676,7 +708,7 @@ export function RoutinesPanel({
                   htmlFor="routine-teacher"
                   className="block text-xs font-medium text-slate-700 mb-1.5"
                 >
-                  Instructor Name
+                  {t('শিক্ষকের নাম', 'Instructor Name')}
                 </label>
                 <input
                   id="routine-teacher"
@@ -695,7 +727,7 @@ export function RoutinesPanel({
                   htmlFor="routine-room"
                   className="block text-xs font-medium text-slate-700 mb-1.5"
                 >
-                  Room / Workshop / Lab
+                  {t('রুম / ওয়ার্কশপ / ল্যাব', 'Room / Workshop / Lab')}
                 </label>
                 <input
                   id="routine-room"
@@ -713,7 +745,10 @@ export function RoutinesPanel({
             {/* Quick BSPI Period Pickers */}
             <div className="pt-1">
               <p className="text-xs font-medium text-slate-500 mb-1.5">
-                Quick {shift} Period Presets:
+                {t(
+                  `দ্রুত পিরিয়ড বাছাই (${localizeShift(shift, lang)}):`,
+                  `Quick ${shift} Period Presets:`,
+                )}
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {SHIFT_SCHEDULES[shift].periods.map((preset) => (
@@ -739,7 +774,7 @@ export function RoutinesPanel({
                 onClick={() => setShowForm(false)}
                 className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
-                Cancel
+                {t('বাতিল', 'Cancel')}
               </button>
               <button
                 type="submit"
@@ -747,10 +782,10 @@ export function RoutinesPanel({
                 className="px-4 py-2 rounded-lg bg-blue-700 text-white text-sm font-medium hover:bg-blue-800 disabled:opacity-50 active:scale-[0.98] transition-all duration-150 cursor-pointer"
               >
                 {submitting
-                  ? 'Saving...'
+                  ? t('সংরক্ষণ হচ্ছে...', 'Saving...')
                   : editingId
-                    ? 'Save Changes'
-                    : 'Add Class Slot'}
+                    ? t('পরিবর্তন সেভ করুন', 'Save Changes')
+                    : t('ক্লাস স্লট যোগ করুন', 'Add Class Slot')}
               </button>
             </div>
           </motion.form>
@@ -784,10 +819,10 @@ export function RoutinesPanel({
                   )}
                   <span className="relative z-10">
                     {d === 'All'
-                      ? 'All Days'
+                      ? t('সব বার', 'All Days')
                       : isToday
-                        ? `${d.slice(0, 3)} (Today)`
-                        : d.slice(0, 3)}
+                        ? `${localizeWeekday(d, lang, true)} (${t('আজ', 'Today')})`
+                        : localizeWeekday(d, lang, true)}
                   </span>
                 </button>
               );
@@ -802,7 +837,7 @@ export function RoutinesPanel({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                <span>Reset</span>
+                <span>{t('রিসেট', 'Reset')}</span>
               </button>
             )}
 
@@ -817,7 +852,7 @@ export function RoutinesPanel({
                 }`}
               >
                 <List className="w-3.5 h-3.5" />
-                <span>List</span>
+                <span>{t('তালিকা', 'List')}</span>
               </button>
               <button
                 type="button"
@@ -829,7 +864,7 @@ export function RoutinesPanel({
                 }`}
               >
                 <LayoutGrid className="w-3.5 h-3.5" />
-                <span>By Day</span>
+                <span>{t('বার অনুযায়ী', 'By Day')}</span>
               </button>
             </div>
           </div>
@@ -838,43 +873,45 @@ export function RoutinesPanel({
         {/* Technology, Shift, Semester & Search */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           <select
-            aria-label="Filter by technology"
+            aria-label={t('টেকনোলজি অনুযায়ী ফিল্টার', 'Filter by technology')}
             value={selectedDept}
             onChange={(e) => setSelectedDept(e.target.value)}
             className="px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
           >
-            <option value="All">All Technologies</option>
+            <option value="All">{t('সকল টেকনোলজি', 'All Technologies')}</option>
             {availableDepartments.map((d) => (
               <option key={d} value={d}>
-                {d}
+                {localizeDepartment(d, lang)}
               </option>
             ))}
           </select>
 
           <select
-            aria-label="Filter by shift"
+            aria-label={t('শিফট অনুযায়ী ফিল্টার', 'Filter by shift')}
             value={selectedShift}
             onChange={(e) => setSelectedShift(e.target.value)}
             className="px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
           >
-            <option value="All">All Shifts (1st & 2nd)</option>
+            <option value="All">
+              {t('সব শিফট (১ম ও ২য়)', 'All Shifts (1st & 2nd)')}
+            </option>
             {SHIFTS.map((s) => (
               <option key={s} value={s}>
-                {s}
+                {localizeShift(s, lang)}
               </option>
             ))}
           </select>
 
           <select
-            aria-label="Filter by semester"
+            aria-label={t('সেমিস্টার অনুযায়ী ফিল্টার', 'Filter by semester')}
             value={selectedSemester}
             onChange={(e) => setSelectedSemester(e.target.value)}
             className="px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
           >
-            <option value="All">All Semesters</option>
+            <option value="All">{t('সব সেমিস্টার', 'All Semesters')}</option>
             {SEMESTERS.map((sem) => (
               <option key={sem} value={sem}>
-                {sem}
+                {localizeSemester(sem, lang)}
               </option>
             ))}
           </select>
@@ -885,7 +922,7 @@ export function RoutinesPanel({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Subject, instructor, room..."
+              placeholder={t('বিষয়, শিক্ষক, রুম...', 'Subject, instructor, room...')}
               className="w-full pl-8 pr-8 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
             />
             {searchQuery && (
@@ -893,7 +930,7 @@ export function RoutinesPanel({
                 type="button"
                 onClick={() => setSearchQuery('')}
                 className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-slate-700 cursor-pointer"
-                aria-label="Clear search"
+                aria-label={t('সার্চ মুছুন', 'Clear search')}
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -911,11 +948,13 @@ export function RoutinesPanel({
         <div className="bg-white/90 backdrop-blur-md border border-slate-200/90 rounded-xl shadow-xs p-12 text-center">
           <CalendarDays className="w-8 h-8 text-slate-300 mx-auto mb-3" />
           <p className="text-base font-semibold text-slate-900">
-            No classes match this filter
+            {t('এই ফিল্টারে কোনো ক্লাস পাওয়া যায়নি', 'No classes match this filter')}
           </p>
           <p className="mt-1 text-sm text-slate-500 max-w-md mx-auto">
-            Try viewing All Days, All Shifts, or All Semesters
-            {canManage ? ', or add a new BSPI class slot above.' : '.'}
+            {t(
+              `সব বার, সব শিফট বা সব সেমিস্টার নির্বাচন করে দেখুন${canManage ? ', অথবা নতুন ক্লাস স্লট যোগ করুন।' : '।'}`,
+              `Try viewing All Days, All Shifts, or All Semesters${canManage ? ', or add a new BSPI class slot above.' : '.'}`,
+            )}
           </p>
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
             <button
@@ -923,7 +962,7 @@ export function RoutinesPanel({
               onClick={resetFilters}
               className="px-4 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
-              Show All Classes
+              {t('সব ক্লাস দেখুন', 'Show All Classes')}
             </button>
             {canManage && !showForm && (
               <button
@@ -931,7 +970,7 @@ export function RoutinesPanel({
                 onClick={openNewForm}
                 className="px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-medium hover:bg-blue-800 cursor-pointer"
               >
-                Add Class Slot
+                {t('নতুন ক্লাস স্লট', 'Add Class Slot')}
               </button>
             )}
           </div>
@@ -949,15 +988,20 @@ export function RoutinesPanel({
               >
                 <div className="px-5 py-3.5 border-b border-slate-200/80 flex items-center justify-between gap-3 bg-slate-50/75">
                   <div className="flex items-center gap-2">
-                    <h2 className="text-sm font-bold text-slate-900">{dayLabel}</h2>
+                    <h2 className="text-sm font-bold text-slate-900">
+                      {localizeWeekday(dayLabel, lang)}
+                    </h2>
                     {isToday && (
                       <span className="text-xs font-semibold text-blue-700">
-                        · Today
+                        · {t('আজ', 'Today')}
                       </span>
                     )}
                   </div>
                   <span className="text-xs font-medium text-slate-500 tabular-nums">
-                    {entries.length} {entries.length === 1 ? 'period' : 'periods'}
+                    {t(
+                      `${entries.length}টি পিরিয়ড`,
+                      `${entries.length} ${entries.length === 1 ? 'period' : 'periods'}`,
+                    )}
                   </span>
                 </div>
 
@@ -986,7 +1030,14 @@ export function RoutinesPanel({
                                     isLive ? 'text-emerald-700' : 'text-blue-700'
                                   }`}
                                 >
-                                  · {status.label}
+                                  ·{' '}
+                                  {lang === 'bn'
+                                    ? isLive
+                                      ? 'এখন চলছে'
+                                      : status.minutesUntil !== null
+                                        ? `${status.minutesUntil} মিনিট পর`
+                                        : 'আসন্ন'
+                                    : status.label}
                                 </span>
                               )}
                             </p>
@@ -994,7 +1045,8 @@ export function RoutinesPanel({
                               {slot.subject}
                             </p>
                             <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
-                              {slot.teacher_name} · {slot.shift} · {slot.semester}
+                              {slot.teacher_name} · {localizeShift(slot.shift, lang)} ·{' '}
+                              {localizeSemester(slot.semester, lang)}
                             </p>
                           </div>
 
@@ -1008,7 +1060,7 @@ export function RoutinesPanel({
                                   type="button"
                                   onClick={() => openEditForm(slot)}
                                   className="p-1 rounded text-slate-400 hover:text-blue-700 hover:bg-blue-50 cursor-pointer"
-                                  aria-label="Edit class slot"
+                                  aria-label={t('ক্লাস স্লট এডিট করুন', 'Edit class slot')}
                                 >
                                   <Pencil className="w-3.5 h-3.5" />
                                 </button>
@@ -1017,7 +1069,7 @@ export function RoutinesPanel({
                                   onClick={() => void handleDeleteRoutine(slot)}
                                   disabled={deletingId === slot.id}
                                   className="p-1 rounded text-slate-400 hover:text-red-700 hover:bg-red-50 cursor-pointer disabled:opacity-50"
-                                  aria-label="Delete class slot"
+                                  aria-label={t('ক্লাস স্লট মুছুন', 'Delete class slot')}
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
@@ -1040,13 +1092,17 @@ export function RoutinesPanel({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200/80 bg-slate-50/90 text-xs font-semibold text-slate-600">
-                  <th className="py-3 px-4">Day & Status</th>
-                  <th className="py-3 px-4">Time Slot</th>
-                  <th className="py-3 px-4">Subject</th>
-                  <th className="py-3 px-4">Technology · Shift · Sem</th>
-                  <th className="py-3 px-4">Instructor</th>
-                  <th className="py-3 px-4 text-right">Room</th>
-                  {canManage && <th className="py-3 px-4 text-right">Actions</th>}
+                  <th className="py-3 px-4">{t('বার ও অবস্থা', 'Day & Status')}</th>
+                  <th className="py-3 px-4">{t('সময়সূচি', 'Time Slot')}</th>
+                  <th className="py-3 px-4">{t('বিষয়', 'Subject')}</th>
+                  <th className="py-3 px-4">
+                    {t('টেকনোলজি · শিফট · সেমিস্টার', 'Technology · Shift · Sem')}
+                  </th>
+                  <th className="py-3 px-4">{t('শিক্ষক', 'Instructor')}</th>
+                  <th className="py-3 px-4 text-right">{t('রুম', 'Room')}</th>
+                  {canManage && (
+                    <th className="py-3 px-4 text-right">{t('অ্যাকশন', 'Actions')}</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/80 text-sm">
@@ -1065,14 +1121,22 @@ export function RoutinesPanel({
                       }`}
                     >
                       <td className="py-3 px-4 whitespace-nowrap">
-                        <p className="font-medium text-slate-900">{slot.day}</p>
+                        <p className="font-medium text-slate-900">
+                          {localizeWeekday(slot.day, lang)}
+                        </p>
                         {(isLive || isUpcoming) && (
                           <p
                             className={`text-xs font-semibold tabular-nums mt-0.5 ${
                               isLive ? 'text-emerald-700' : 'text-blue-700'
                             }`}
                           >
-                            {status.label}
+                            {lang === 'bn'
+                              ? isLive
+                                ? 'এখন চলছে'
+                                : status.minutesUntil !== null
+                                  ? `${status.minutesUntil} মিনিট পর`
+                                  : 'আসন্ন'
+                              : status.label}
                           </p>
                         )}
                       </td>
@@ -1083,9 +1147,12 @@ export function RoutinesPanel({
                         {slot.subject}
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-600">
-                        <p className="font-medium text-slate-800">{slot.department}</p>
+                        <p className="font-medium text-slate-800">
+                          {localizeDepartment(slot.department, lang)}
+                        </p>
                         <p className="text-slate-500 mt-0.5 tabular-nums">
-                          {slot.shift} · {slot.semester}
+                          {localizeShift(slot.shift, lang)} ·{' '}
+                          {localizeSemester(slot.semester, lang)}
                         </p>
                       </td>
                       <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
@@ -1101,8 +1168,8 @@ export function RoutinesPanel({
                               type="button"
                               onClick={() => openEditForm(slot)}
                               className="p-1.5 rounded-md text-slate-500 hover:text-blue-700 hover:bg-blue-50 transition-colors cursor-pointer"
-                              title="Edit class slot"
-                              aria-label="Edit class slot"
+                              title={t('ক্লাস স্লট এডিট করুন', 'Edit class slot')}
+                              aria-label={t('ক্লাস স্লট এডিট করুন', 'Edit class slot')}
                             >
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
@@ -1111,8 +1178,8 @@ export function RoutinesPanel({
                               onClick={() => void handleDeleteRoutine(slot)}
                               disabled={deletingId === slot.id}
                               className="p-1.5 rounded-md text-slate-500 hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer disabled:opacity-50"
-                              title="Delete class slot"
-                              aria-label="Delete class slot"
+                              title={t('ক্লাস স্লট মুছুন', 'Delete class slot')}
+                              aria-label={t('ক্লাস স্লট মুছুন', 'Delete class slot')}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -1145,7 +1212,9 @@ export function RoutinesPanel({
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <p className="text-xs font-medium text-slate-500 tabular-nums">
-                        {slot.day} · {slot.shift} · {slot.semester}
+                        {localizeWeekday(slot.day, lang)} ·{' '}
+                        {localizeShift(slot.shift, lang)} ·{' '}
+                        {localizeSemester(slot.semester, lang)}
                       </p>
                       <p className="text-sm font-bold text-slate-900 mt-0.5">
                         {slot.subject}
@@ -1157,14 +1226,20 @@ export function RoutinesPanel({
                           isLive ? 'text-emerald-700' : 'text-blue-700'
                         }`}
                       >
-                        {status.label}
+                        {lang === 'bn'
+                          ? isLive
+                            ? 'এখন চলছে'
+                            : status.minutesUntil !== null
+                              ? `${status.minutesUntil} মিনিট পর`
+                              : 'আসন্ন'
+                          : status.label}
                       </span>
                     )}
                   </div>
 
                   <div className="flex items-center justify-between text-xs text-slate-600">
                     <span className="truncate">
-                      {slot.teacher_name} · {slot.department}
+                      {slot.teacher_name} · {localizeDepartment(slot.department, lang)}
                     </span>
                     <span className="font-mono font-semibold text-slate-900 shrink-0 ml-2">
                       {slot.room}
@@ -1182,7 +1257,7 @@ export function RoutinesPanel({
                           onClick={() => openEditForm(slot)}
                           className="px-2.5 py-1 rounded-md border border-slate-200 text-xs font-medium text-slate-700"
                         >
-                          Edit
+                          {t('এডিট', 'Edit')}
                         </button>
                         <button
                           type="button"
@@ -1190,7 +1265,7 @@ export function RoutinesPanel({
                           disabled={deletingId === slot.id}
                           className="px-2.5 py-1 rounded-md border border-red-200 text-xs font-medium text-red-700"
                         >
-                          Delete
+                          {t('মুছুন', 'Delete')}
                         </button>
                       </div>
                     )}

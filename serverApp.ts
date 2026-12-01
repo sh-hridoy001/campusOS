@@ -48,6 +48,10 @@ function loadFirebaseAppletConfig(): {
 
 const firebaseAppletConfig = loadFirebaseAppletConfig();
 
+if (!process.env.GOOGLE_CLOUD_QUOTA_PROJECT && firebaseAppletConfig.projectId) {
+  process.env.GOOGLE_CLOUD_QUOTA_PROJECT = firebaseAppletConfig.projectId;
+}
+
 const adminApp = getApps().length
   ? getApp()
   : initializeApp({ projectId: firebaseAppletConfig.projectId });
@@ -204,9 +208,8 @@ const BUSY_ERROR_BANGLA =
   'সার্ভার এখন একটু ব্যস্ত আছে, অনুগ্রহ করে কয়েক সেকেন্ড পর আবার চেষ্টা করুন।';
 
 const GEMINI_MODEL_CASCADE = [
-  'gemini-2.5-flash-lite',
-  'gemini-3.1-flash-lite',
   'gemini-4-hydrogen',
+  'gemini-3.1-flash-lite',
 ] as const;
 
 function sleep(ms: number) {
@@ -282,7 +285,7 @@ async function runGeminiWithRetry<T>(
     { model: GEMINI_MODEL_CASCADE[0], waitAfterFailureMs: 1200 },
     { model: GEMINI_MODEL_CASCADE[0], waitAfterFailureMs: 900 },
     { model: GEMINI_MODEL_CASCADE[1], waitAfterFailureMs: 900 },
-    { model: GEMINI_MODEL_CASCADE[2], waitAfterFailureMs: 0 },
+    { model: GEMINI_MODEL_CASCADE[1], waitAfterFailureMs: 0 },
   ];
 
   let lastError: unknown;
@@ -327,8 +330,8 @@ export interface HandlerResult {
 }
 
 function buildGeminiErrorResult(err: unknown): HandlerResult {
-  console.error('Gemini API error:', err);
-  const { text } = getErrorDetails(err);
+  console.warn('Gemini API error:', err instanceof Error ? err.message : String(err));
+  const { status, text } = getErrorDetails(err);
   const upper = text.toUpperCase();
 
   if (upper.includes('PERMISSION_DENIED') || upper.includes('API_KEY_INVALID')) {
@@ -341,10 +344,30 @@ function buildGeminiErrorResult(err: unknown): HandlerResult {
     };
   }
 
+  if (status === 429 || upper.includes('RESOURCE_EXHAUSTED')) {
+    return {
+      status: 429,
+      body: {
+        error:
+          'AI অনুরোধের সাময়িক কোটা পূর্ণ হয়েছে। অনুগ্রহ করে ৩০–৬০ সেকেন্ড পর আবার চেষ্টা করুন অথবা Settings > Secrets-এ API Key যাচাই করুন।',
+      },
+    };
+  }
+
   if (isServiceUnavailableError(err) || isModelNotFoundError(err)) {
     return {
       status: 503,
       body: { error: BUSY_ERROR_BANGLA },
+    };
+  }
+
+  if (err instanceof SyntaxError) {
+    return {
+      status: 422,
+      body: {
+        error:
+          'ছবির লেখা বা টেবিল সঠিকভাবে বিশ্লেষণ করা যায়নি। অনুগ্রহ করে আরও পরিষ্কার ও সোজা ছবি আপলোড করুন।',
+      },
     };
   }
 
@@ -411,9 +434,10 @@ export async function executeNoticeSummarize(rawBody: unknown): Promise<HandlerR
     };
   }
 
-  const { title, content } = (rawBody ?? {}) as {
+  const { title, content, preferredLanguage } = (rawBody ?? {}) as {
     title?: unknown;
     content?: unknown;
+    preferredLanguage?: unknown;
   };
   if (
     typeof title !== 'string' ||
@@ -434,14 +458,18 @@ export async function executeNoticeSummarize(rawBody: unknown): Promise<HandlerR
     };
   }
 
+  const languageDirective =
+    preferredLanguage === 'en'
+      ? 'Write the summary, keyPoints, and actionItems in clear, concise English while keeping exact original names and official codes.'
+      : 'Write in clear, natural Bengali if the notice is in Bengali or if helpful for BSPI students, and ALWAYS keep person names (e.g., teachers, principals, students) and official English terms/codes in their exact original English spelling—never transliterate English person names into Bengali script.';
+
   try {
     const response = await runGeminiWithRetry((model) =>
       ai.models.generateContent({
         model,
         contents: `Summarize this official campus notice clearly for students and faculty.\n\nTitle: ${title.trim()}\n\nContent:\n${content.trim()}`,
         config: {
-          systemInstruction:
-            'You are a concise academic assistant for Bangladesh Sweden Polytechnic Institute (BSPI), Kaptai. Extract an accurate, short summary, key bullet points, and concrete deadlines/action items from the notice without inventing facts. Write in clear, natural Bengali if the notice is in Bengali or if helpful for BSPI students, and ALWAYS keep person names (e.g., teachers, principals, students) and official English terms/codes in their exact original English spelling—never transliterate English person names into Bengali script.',
+          systemInstruction: `You are a concise academic assistant for Bangladesh Sweden Polytechnic Institute (BSPI), Kaptai. Extract an accurate, short summary, key bullet points, and concrete deadlines/action items from the notice without inventing facts. ${languageDirective}`,
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -499,6 +527,7 @@ export async function executeCampusChat(
       profile?: Record<string, unknown>;
       notices?: unknown;
       routines?: unknown;
+      preferredLanguage?: unknown;
     };
   };
   if (!Array.isArray(messages) || messages.length === 0) {
@@ -604,7 +633,11 @@ Strict BSPI 6-Technology Scope Rule (CRITICAL):
 Names & Language Rules (CRITICAL):
 - ALWAYS write every person's name (the user's name like \`Sazzad Hossain Hridoy\`, teacher/faculty names, student names) in its **EXACT original English spelling** from the profile or data. NEVER transliterate English names into Bengali script (for example: ALWAYS write **Sazzad Hossain Hridoy**, NEVER write "সাযযাদ হোসেন হৃদয়" or "সাজ্জাদ হোসেন হৃদয়").
 - Keep department names, subject names/codes, and abbreviations like BSPI, BTEB, CampusOS in clear original English.
-- Reply in simple, polite Bengali (বাংলা অক্ষরে)—understand Banglish accurately too—unless the user explicitly asks for English.
+- ${
+  context?.preferredLanguage === 'en'
+    ? 'Reply in clear, polite English by default (unless the user writes in Bengali/Banglish and asks for Bengali).'
+    : 'Reply in simple, polite Bengali (বাংলা অক্ষরে)—understand Banglish accurately too—unless the user explicitly asks for English.'
+}
 
 Conciseness & Clean Formatting Rules (CRITICAL):
 - Keep replies **SHORT, CRISP, and DIRECT** (সংক্ষিপ্ত ও টু-দ্য-পয়েন্ট উত্তর দাও). Aim for **2 to 5 brief lines** or a compact bullet list. Only write longer explanations if the user explicitly asks for details (e.g., "বিস্তারিত বলো").
@@ -648,36 +681,65 @@ Source Priority & Honesty Rules:
   }
 }
 
-function normalizeExtractedDepartment(raw: unknown): string {
+export function normalizeExtractedDepartment(raw: unknown): string {
   const cleaned = String(raw ?? '')
     .trim()
     .toLowerCase()
     .replace(/\s+/g, ' ');
   if (!cleaned) return '';
-  if (cleaned === 'civil' || cleaned === 'civil technology' || cleaned === '64') {
+  if (
+    cleaned === 'civil' ||
+    cleaned === 'civil technology' ||
+    cleaned === '64' ||
+    cleaned === 'সিভিল' ||
+    cleaned === 'সিভিল টেকনোলজি' ||
+    (cleaned.includes('সিভিল') && !cleaned.includes('উড') && !cleaned.includes('wood'))
+  ) {
     return '';
   }
   if (
     cleaned.includes('computer') ||
+    cleaned.includes('কম্পিউটার') ||
     cleaned === 'cst' ||
     cleaned === '85'
   ) {
     return 'Computer Science & Technology';
   }
-  if (cleaned.includes('electrical') || cleaned === 'et' || cleaned === '67') {
+  if (
+    cleaned.includes('electrical') ||
+    cleaned.includes('ইলেকট্রিক্যাল') ||
+    cleaned === 'et' ||
+    cleaned === '67'
+  ) {
     return 'Electrical Technology';
   }
-  if (cleaned.includes('mechanical') || cleaned === 'mt' || cleaned === '70') {
+  if (
+    cleaned.includes('mechanical') ||
+    cleaned.includes('মেকানিক্যাল') ||
+    cleaned === 'mt' ||
+    cleaned === '70'
+  ) {
     return 'Mechanical Technology';
   }
-  if (cleaned.includes('automobile') || cleaned === 'at' || cleaned === '62') {
+  if (
+    cleaned.includes('automobile') ||
+    cleaned.includes('অটোমোবাইল') ||
+    cleaned === 'at' ||
+    cleaned === '62'
+  ) {
     return 'Automobile Technology';
   }
-  if (cleaned.includes('construction') || cleaned === 'ct' || cleaned === '88') {
+  if (
+    cleaned.includes('construction') ||
+    cleaned.includes('কনস্ট্রাকশন') ||
+    cleaned === 'ct' ||
+    cleaned === '88'
+  ) {
     return 'Construction Technology';
   }
   if (
     cleaned.includes('wood') ||
+    cleaned.includes('উড') ||
     cleaned === 'cwt' ||
     cleaned === '65'
   ) {
@@ -685,6 +747,36 @@ function normalizeExtractedDepartment(raw: unknown): string {
   }
   const exact = BSPI_DEPARTMENTS_LIST.find((d) => d.toLowerCase() === cleaned);
   return exact ?? String(raw ?? '').trim();
+}
+
+export function sanitizePortraitBox(rawBox: unknown): {
+  ymin: number;
+  xmin: number;
+  ymax: number;
+  xmax: number;
+} | undefined {
+  if (!rawBox || typeof rawBox !== 'object') return undefined;
+  const obj = rawBox as Record<string, unknown>;
+  const ymin = Number(obj.ymin);
+  const xmin = Number(obj.xmin);
+  const ymax = Number(obj.ymax);
+  const xmax = Number(obj.xmax);
+  if (
+    !Number.isFinite(ymin) ||
+    !Number.isFinite(xmin) ||
+    !Number.isFinite(ymax) ||
+    !Number.isFinite(xmax)
+  ) {
+    return undefined;
+  }
+  const cYmin = Math.max(0, Math.min(999, Math.round(ymin)));
+  const cXmin = Math.max(0, Math.min(999, Math.round(xmin)));
+  const cYmax = Math.max(cYmin + 1, Math.min(1000, Math.round(ymax)));
+  const cXmax = Math.max(cXmin + 1, Math.min(1000, Math.round(xmax)));
+  if (cYmax - cYmin < 20 || cXmax - cXmin < 20) {
+    return undefined;
+  }
+  return { ymin: cYmin, xmin: cXmin, ymax: cYmax, xmax: cXmax };
 }
 
 function normalizeExtractedShift(raw: unknown, allowBoth = false): string {
@@ -885,24 +977,25 @@ export async function executeExtractSheet(
         ? 'students'
         : 'auto';
 
-  const promptText = `You are a high-precision OCR & tabular data extractor for Bangladesh Sweden Polytechnic Institute (BSPI), Kaptai.
+  const promptText = `You are a high-precision OCR, portrait-card, and tabular data extractor for Bangladesh Sweden Polytechnic Institute (BSPI), Kaptai.
 Target entity hint: ${resolvedHint}.
 
-Carefully scan the ENTIRE image from top to bottom—first every single line/column of the top header banner above the table, then EVERY row in the table without skipping a single row.
+Carefully scan the ENTIRE image from top to bottom and left to right—first every line of the page/table header, then EVERY student row or faculty portrait card/row without skipping a single person.
 
 Extraction Rules:
-1. Header Metadata (CRITICAL — inspect left, center, AND right of all lines above the table header):
-   - headerDepartment: Must match one of BSPI's 6 technologies ONLY if shown: "Computer Science & Technology", "Electrical Technology", "Mechanical Technology", "Automobile Technology", "Construction Technology", "Civil (Wood) Technology". Never invent standalone "Civil Technology".
-   - headerShift: Look for "1st Shift", "2nd Shift", or "Both Shifts" (e.g., "2nd Shift" -> "2nd Shift").
-   - headerSemester: Look carefully at the center/top lines above the table for semester text like "1st Semester", "2nd Semester", "3rd Semester", "4th Semester", "5th Semester", "6th Semester", "7th Semester", "8th Semester" (even if printed next to Shift and Session). Normalize to "<ordinal> Semester" (e.g., "4th Semester").
-   - headerSession: Look at the top-right/header for "Session: 2023-24" or academic session year and return just the session code (e.g., "2023-24").
-2. Table Rows:
+1. Header Metadata (CRITICAL — inspect top banner, title, and subtitle lines in English OR Bengali):
+   - headerDepartment: Must match one of BSPI's 6 technologies ONLY if shown (recognize Bengali titles like "কম্পিউটার বিভাগের পরিচিতি" -> "Computer Science & Technology", "ইলেকট্রিক্যাল" -> "Electrical Technology", "মেকানিক্যাল" -> "Mechanical Technology", "অটোমোবাইল" -> "Automobile Technology", "কনস্ট্রাকশন" -> "Construction Technology", "সিভিল (উড)" -> "Civil (Wood) Technology"). Never invent standalone "Civil Technology".
+   - headerShift: Look for "1st Shift", "2nd Shift", or "Both Shifts". Leave empty string "" if no shift is printed.
+   - headerSemester: Look for "1st Semester".."8th Semester" and normalize. Leave empty string "" if absent.
+   - headerSession: Look for "Session: 2023-24" or academic session year. Leave empty string "" if absent.
+2. Student Roll/Attendance Tables:
    - If this is a student roll/registration/attendance sheet, set detectedKind = "students" and populate "students" with EVERY student row in order.
-   - Copy student names in exact spelling (ignore serial numbers SL or trailing remarks/annotations like "3rd Live" unless part of the name).
-   - Read Roll No and Reg No digits character-by-character with 100% accuracy.
-   - Normalize short shift values like "2nd" or "1st" to "2nd Shift" or "1st Shift".
-   - For EVERY student row, inherit department, shift, semester, and session from headerDepartment, headerShift, headerSemester, and headerSession whenever a column omits them.
-   - If this is a teacher/faculty directory sheet, set detectedKind = "faculty" and populate "faculty" with EVERY teacher row (full_name, designation, department, shift, is_guest_teacher, contact_phone, contact_email, qualification, subjects).`;
+   - Copy student names in exact spelling, read Roll No and Reg No digits character-by-character with 100% accuracy, and inherit department/shift/semester/session from header metadata when omitted.
+3. Faculty / Teacher Tables OR Printed Portrait-Grid Showcase Pages (e.g. souvenir/magazine pages like "কম্পিউটার বিভাগের পরিচিতি"):
+   - If this shows teachers/instructors/staff (either a table OR a multi-column grid of portrait cards with photos and captions underneath), set detectedKind = "faculty" and populate "faculty" in reading order (top-to-bottom, left-to-right).
+   - Keep full_name and designation in the EXACT script printed (Bengali or English), e.g., "চীফ ইন্সট্রাক্টর (টেক) ও বিভাগীয় প্রধান", "ইন্সট্রাক্টর", "জুনিয়র ইন্সট্রাক্টর", "খন্ডকালীন শিক্ষক", "অফিস সহায়ক".
+   - Set is_guest_teacher = true ONLY when the designation or text indicates guest/part-time/visiting ("খন্ডকালীন", "অতিথি", "Guest", "Part-time", "Visiting"); otherwise false.
+   - For each person shown in a photo card, return "photo_box": { ymin, xmin, ymax, xmax } in normalized 0..1000 coordinates tightly enclosing the portrait photo frame ONLY (exclude the text caption below the portrait).`;
 
   const extractWithModel = async (model: string) =>
     ai.models.generateContent({
@@ -977,6 +1070,15 @@ Extraction Rules:
                   contact_email: { type: Type.STRING },
                   qualification: { type: Type.STRING },
                   subjects: { type: Type.STRING },
+                  photo_box: {
+                    type: Type.OBJECT,
+                    properties: {
+                      ymin: { type: Type.INTEGER },
+                      xmin: { type: Type.INTEGER },
+                      ymax: { type: Type.INTEGER },
+                      xmax: { type: Type.INTEGER },
+                    },
+                  },
                 },
                 required: ['full_name', 'designation'],
               },
@@ -996,17 +1098,7 @@ Extraction Rules:
     });
 
   try {
-    let response;
-    try {
-      response = await extractWithModel('gemini-4-hydrogen');
-    } catch (primaryErr) {
-      if (isServiceUnavailableError(primaryErr) || isModelNotFoundError(primaryErr)) {
-        await sleep(800);
-        response = await extractWithModel('gemini-3.1-flash-lite');
-      } else {
-        throw primaryErr;
-      }
-    }
+    const response = await runGeminiWithRetry((model) => extractWithModel(model));
 
     const rawJson = JSON.parse((response.text ?? '{}').trim()) as {
       detectedKind?: unknown;
@@ -1087,18 +1179,31 @@ Extraction Rules:
       section: String(r.section ?? '').trim().slice(0, 20),
     }));
 
-    const faculty = rawFaculty.map((r) => ({
-      full_name: String(r.full_name ?? '').trim().slice(0, 120),
-      designation: String(r.designation ?? 'Instructor').trim().slice(0, 80),
-      department:
-        normalizeExtractedDepartment(r.department) || headerDepartment,
-      shift: normalizeExtractedShift(r.shift, true) || headerShift,
-      is_guest_teacher: Boolean(r.is_guest_teacher),
-      contact_phone: String(r.contact_phone ?? '').trim().slice(0, 40),
-      contact_email: String(r.contact_email ?? '').trim().slice(0, 160),
-      qualification: String(r.qualification ?? '').trim().slice(0, 160),
-      subjects: String(r.subjects ?? '').trim().slice(0, 240),
-    }));
+    const faculty = rawFaculty.map((r) => {
+      const designation = String(r.designation ?? 'Instructor').trim().slice(0, 80);
+      const desigLower = designation.toLowerCase();
+      const guestFromDesig =
+        desigLower.includes('guest') ||
+        desigLower.includes('part-time') ||
+        desigLower.includes('part time') ||
+        desigLower.includes('visiting') ||
+        designation.includes('অতিথি') ||
+        designation.includes('খন্ডকালীন');
+      const photoBox = sanitizePortraitBox(r.photo_box);
+      return {
+        full_name: String(r.full_name ?? '').trim().slice(0, 120),
+        designation,
+        department:
+          normalizeExtractedDepartment(r.department) || headerDepartment,
+        shift: normalizeExtractedShift(r.shift, true) || headerShift,
+        is_guest_teacher: Boolean(r.is_guest_teacher) || guestFromDesig,
+        contact_phone: String(r.contact_phone ?? '').trim().slice(0, 40),
+        contact_email: String(r.contact_email ?? '').trim().slice(0, 160),
+        qualification: String(r.qualification ?? '').trim().slice(0, 160),
+        subjects: String(r.subjects ?? '').trim().slice(0, 240),
+        ...(photoBox ? { photo_box: photoBox } : {}),
+      };
+    });
 
     const detectedKind =
       rawJson.detectedKind === 'faculty' ||
@@ -1420,12 +1525,23 @@ export async function executeAdminSetRole(
       };
     }
 
-    console.error('Failed to look up target user for role assignment:', code || message);
+    const isUserProjectDenied =
+      message.includes('serviceusage') ||
+      message.includes('iam-admin/iam') ||
+      code === 'auth/internal-error';
+
+    if (!isUserProjectDenied) {
+      console.warn(
+        'Unexpected target user lookup failure during role assignment:',
+        code || 'unknown',
+        message,
+      );
+    }
     return {
       status: 500,
       body: {
         error:
-          'Failed to look up user account. Grant roles/firebaseauth.admin and roles/datastore.user to the runtime service account in Firebase IAM.',
+          'Failed to look up user account. Grant roles/firebaseauth.admin, roles/datastore.user, and roles/serviceusage.serviceUsageConsumer to the runtime service account in Firebase IAM.',
       },
     };
   }
@@ -1454,15 +1570,19 @@ export async function executeAdminSetRole(
     };
     await setCustomUserClaims(targetUser.uid, nextClaims);
   } catch (err) {
-    console.error(
-      'Failed to set Firebase custom user claims:',
-      err instanceof Error ? err.message : String(err),
-    );
+    const claimErrMsg = err instanceof Error ? err.message : String(err);
+    const isIamClaimErr =
+      claimErrMsg.includes('serviceusage') ||
+      claimErrMsg.includes('iam-admin/iam') ||
+      claimErrMsg.includes('PERMISSION_DENIED');
+    if (!isIamClaimErr) {
+      console.warn('Failed to set Firebase custom user claims:', claimErrMsg);
+    }
     return {
       status: 500,
       body: {
         error:
-          'Failed to assign trusted role claim. Grant roles/firebaseauth.admin to the runtime service account in Firebase IAM.',
+          'Failed to assign trusted role claim. Grant roles/firebaseauth.admin and roles/serviceusage.serviceUsageConsumer to the runtime service account in Firebase IAM.',
       },
     };
   }

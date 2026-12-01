@@ -24,12 +24,7 @@ import {
 import { compressProfileImage } from '../lib/imageUtils';
 import { AvatarBadge } from './BioDataModal';
 import { useToast } from './ToastProvider';
-
-const SHIFT_BN: Record<string, string> = {
-  '1st Shift': '১ম শিফট',
-  '2nd Shift': '২য় শিফট',
-  'Both Shifts': 'উভয় শিফট (১ম ও ২য়)',
-};
+import { localizeDepartment, localizeShift, useLanguage } from '../lib/i18n';
 
 export interface FacultyEditorDefaults {
   department?: BspiDepartmentName;
@@ -54,6 +49,7 @@ export function FacultyEditorModal({
   onSaved,
 }: FacultyEditorModalProps) {
   const { showToast } = useToast();
+  const { lang, t } = useLanguage();
 
   const [fullName, setFullName] = useState('');
   const [designation, setDesignation] = useState('Instructor');
@@ -117,7 +113,11 @@ export function FacultyEditorModal({
       const compressed = await compressProfileImage(file);
       setPhotoUrl(compressed);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'ছবি প্রসেস করা যায়নি।');
+      setError(
+        err instanceof Error
+          ? err.message
+          : t('ছবি প্রসেস করা যায়নি।', 'Failed to process image.'),
+      );
     } finally {
       setUploadingPhoto(false);
       e.target.value = '';
@@ -129,7 +129,12 @@ export function FacultyEditorModal({
     const cleanName = fullName.trim().slice(0, 120);
     const cleanDesignation = designation.trim().slice(0, 80);
     if (!cleanName || !cleanDesignation) {
-      setError('শিক্ষকের নাম এবং পদবি আবশ্যক।');
+      setError(
+        t(
+          'শিক্ষকের নাম এবং পদবি আবশ্যক।',
+          'Faculty name and designation are required.',
+        ),
+      );
       return;
     }
 
@@ -162,7 +167,7 @@ export function FacultyEditorModal({
         }
         showToast({
           type: 'success',
-          title: 'শিক্ষকের তথ্য আপডেট হয়েছে',
+          title: t('শিক্ষকের তথ্য আপডেট হয়েছে', 'Faculty record updated'),
           description: `${cleanName} · ${cleanDesignation}`,
         });
       } else {
@@ -178,7 +183,7 @@ export function FacultyEditorModal({
         }
         showToast({
           type: 'success',
-          title: 'নতুন শিক্ষক যুক্ত হয়েছে',
+          title: t('নতুন শিক্ষক যুক্ত হয়েছে', 'New faculty member added'),
           description: `${cleanName} · ${cleanDesignation}`,
         });
       }
@@ -187,7 +192,11 @@ export function FacultyEditorModal({
     } catch (err) {
       const msg = formatFirebaseError(err);
       setError(msg);
-      showToast({ type: 'error', title: 'সংরক্ষণ ব্যর্থ হয়েছে', description: msg });
+      showToast({
+        type: 'error',
+        title: t('সংরক্ষণ ব্যর্থ হয়েছে', 'Failed to save'),
+        description: msg,
+      });
     } finally {
       setSaving(false);
     }
@@ -216,8 +225,8 @@ export function FacultyEditorModal({
             )}
             <h2 id="faculty-editor-title">
               {faculty
-                ? 'শিক্ষকের তথ্য ও বায়োডাটা সম্পাদনা'
-                : 'নতুন শিক্ষক / অতিথি শিক্ষক যুক্ত করুন'}
+                ? t('শিক্ষকের তথ্য ও বায়োডাটা সম্পাদনা', 'Edit Faculty Bio-Data')
+                : t('নতুন শিক্ষক / অতিথি শিক্ষক যুক্ত করুন', 'Add New Faculty / Guest Teacher')}
             </h2>
           </div>
           <button
@@ -225,7 +234,7 @@ export function FacultyEditorModal({
             disabled={busy}
             onClick={onClose}
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer disabled:opacity-50"
-            aria-label="বন্ধ করুন"
+            aria-label={t('বন্ধ করুন', 'Close')}
           >
             <X className="w-4 h-4" />
           </button>
@@ -247,12 +256,16 @@ export function FacultyEditorModal({
               />
               <div className="flex-1 min-w-0">
                 <p className="text-xs font-semibold text-slate-900">
-                  শিক্ষকের প্রোফাইল ছবি (ঐচ্ছিক)
+                  {t('শিক্ষকের প্রোফাইল ছবি (ঐচ্ছিক)', 'Faculty Profile Photo (Optional)')}
                 </p>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">
                     <Camera className="w-3.5 h-3.5 text-blue-700" />
-                    <span>{uploadingPhoto ? 'প্রসেস হচ্ছে...' : 'ছবি নির্বাচন'}</span>
+                    <span>
+                      {uploadingPhoto
+                        ? t('প্রসেস হচ্ছে...', 'Processing...')
+                        : t('ছবি নির্বাচন', 'Choose Photo')}
+                    </span>
                     <input
                       type="file"
                       accept="image/jpeg,image/png,image/webp"
@@ -268,7 +281,7 @@ export function FacultyEditorModal({
                       onClick={() => setPhotoUrl('')}
                       className="text-xs font-medium text-red-700 hover:underline cursor-pointer"
                     >
-                      ছবি মুছুন
+                      {t('ছবি মুছুন', 'Remove Photo')}
                     </button>
                   )}
                 </div>
@@ -293,9 +306,9 @@ export function FacultyEditorModal({
               />
               <span className="text-xs text-slate-700">
                 <strong className="font-semibold text-slate-900">
-                  অতিথি শিক্ষক (Guest Teacher)
+                  {t('খণ্ডকালীন / অতিথি শিক্ষক', 'Guest / Part-Time Teacher')}
                 </strong>{' '}
-                — ১ম ও ২য় উভয় শিফটে ক্লাস নেওয়ার জন্য সক্রিয় করুন
+                — {t('১ম ও ২য় উভয় শিফটে ক্লাস নেওয়ার জন্য সক্রিয় করুন', 'Enable teaching across both 1st & 2nd shifts')}
               </span>
             </label>
 
@@ -305,7 +318,7 @@ export function FacultyEditorModal({
                   htmlFor="fac-editor-name"
                   className="block text-xs font-semibold text-slate-700 mb-1"
                 >
-                  শিক্ষকের পুরো নাম <span className="text-red-600">*</span>
+                  {t('শিক্ষকের পুরো নাম', 'Full Name')} <span className="text-red-600">*</span>
                 </label>
                 <input
                   id="fac-editor-name"
@@ -314,7 +327,7 @@ export function FacultyEditorModal({
                   maxLength={120}
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  placeholder="যেমন: Engr. Kamrul Hasan"
+                  placeholder={t('যেমন: Engr. Kamrul Hasan', 'e.g. Engr. Kamrul Hasan')}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                 />
               </div>
@@ -324,7 +337,7 @@ export function FacultyEditorModal({
                   htmlFor="fac-editor-desig"
                   className="block text-xs font-semibold text-slate-700 mb-1"
                 >
-                  পদবি <span className="text-red-600">*</span>
+                  {t('পদবি', 'Designation')} <span className="text-red-600">*</span>
                 </label>
                 <select
                   id="fac-editor-desig"
@@ -348,7 +361,7 @@ export function FacultyEditorModal({
                   htmlFor="fac-editor-dept"
                   className="block text-xs font-semibold text-slate-700 mb-1"
                 >
-                  টেকনোলজি / ডিপার্টমেন্ট <span className="text-red-600">*</span>
+                  {t('টেকনোলজি / ডিপার্টমেন্ট', 'Technology / Department')} <span className="text-red-600">*</span>
                 </label>
                 <select
                   id="fac-editor-dept"
@@ -360,7 +373,7 @@ export function FacultyEditorModal({
                 >
                   {BSPI_DEPARTMENTS.map((d) => (
                     <option key={d} value={d}>
-                      {d}
+                      {localizeDepartment(d, lang)}
                     </option>
                   ))}
                 </select>
@@ -371,7 +384,7 @@ export function FacultyEditorModal({
                   htmlFor="fac-editor-shift"
                   className="block text-xs font-semibold text-slate-700 mb-1"
                 >
-                  শিফট <span className="text-red-600">*</span>
+                  {t('শিফট', 'Shift')} <span className="text-red-600">*</span>
                 </label>
                 <select
                   id="fac-editor-shift"
@@ -381,7 +394,7 @@ export function FacultyEditorModal({
                 >
                   {FACULTY_SHIFTS.map((s) => (
                     <option key={s} value={s}>
-                      {SHIFT_BN[s] ?? s}
+                      {localizeShift(s, lang)}
                     </option>
                   ))}
                 </select>
@@ -392,7 +405,7 @@ export function FacultyEditorModal({
                   htmlFor="fac-editor-phone"
                   className="block text-xs font-semibold text-slate-700 mb-1"
                 >
-                  ফোন নম্বর
+                  {t('ফোন নম্বর', 'Phone Number')}
                 </label>
                 <input
                   id="fac-editor-phone"
@@ -410,7 +423,7 @@ export function FacultyEditorModal({
                   htmlFor="fac-editor-email"
                   className="block text-xs font-semibold text-slate-700 mb-1"
                 >
-                  ইমেইল
+                  {t('ইমেইল', 'Email')}
                 </label>
                 <input
                   id="fac-editor-email"
@@ -428,7 +441,7 @@ export function FacultyEditorModal({
                   htmlFor="fac-editor-qual"
                   className="block text-xs font-semibold text-slate-700 mb-1"
                 >
-                  শিক্ষাগত যোগ্যতা
+                  {t('শিক্ষাগত যোগ্যতা', 'Qualification')}
                 </label>
                 <input
                   id="fac-editor-qual"
@@ -436,7 +449,7 @@ export function FacultyEditorModal({
                   maxLength={160}
                   value={qualification}
                   onChange={(e) => setQualification(e.target.value)}
-                  placeholder="যেমন: B.Sc in CSE"
+                  placeholder={t('যেমন: B.Sc in CSE', 'e.g. B.Sc in CSE')}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                 />
               </div>
@@ -446,7 +459,7 @@ export function FacultyEditorModal({
                   htmlFor="fac-editor-subjects"
                   className="block text-xs font-semibold text-slate-700 mb-1"
                 >
-                  পাঠদানের বিষয়সমূহ
+                  {t('পাঠদানের বিষয়সমূহ', 'Subjects Taught')}
                 </label>
                 <input
                   id="fac-editor-subjects"
@@ -454,7 +467,7 @@ export function FacultyEditorModal({
                   maxLength={240}
                   value={subjects}
                   onChange={(e) => setSubjects(e.target.value)}
-                  placeholder="যেমন: Database, Web Programming"
+                  placeholder={t('যেমন: Database, Web Programming', 'e.g. Database, Web Programming')}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                 />
               </div>
@@ -464,7 +477,7 @@ export function FacultyEditorModal({
                   htmlFor="fac-editor-bio"
                   className="block text-xs font-semibold text-slate-700 mb-1"
                 >
-                  সংক্ষিপ্ত পরিচিতি (ঐচ্ছিক)
+                  {t('সংক্ষিপ্ত পরিচিতি (ঐচ্ছিক)', 'Short Bio (Optional)')}
                 </label>
                 <textarea
                   id="fac-editor-bio"
@@ -472,7 +485,10 @@ export function FacultyEditorModal({
                   maxLength={500}
                   value={bio}
                   onChange={(e) => setBio(e.target.value)}
-                  placeholder="শিক্ষকের অভিজ্ঞতা বা দায়িত্ব সংক্রান্ত সংক্ষিপ্ত তথ্য..."
+                  placeholder={t(
+                    'শিক্ষকের অভিজ্ঞতা বা দায়িত্ব সংক্রান্ত সংক্ষিপ্ত তথ্য...',
+                    'Short summary of teaching experience or responsibilities...',
+                  )}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
                 />
               </div>
@@ -486,7 +502,7 @@ export function FacultyEditorModal({
               onClick={onClose}
               className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
             >
-              বাতিল
+              {t('বাতিল', 'Cancel')}
             </button>
             <button
               type="submit"
@@ -496,10 +512,10 @@ export function FacultyEditorModal({
               <CheckCircle2 className="w-3.5 h-3.5" />
               <span>
                 {saving
-                  ? 'সেভ হচ্ছে...'
+                  ? t('সেভ হচ্ছে...', 'Saving...')
                   : faculty
-                    ? 'তথ্য আপডেট করুন'
-                    : 'শিক্ষক সেভ করুন'}
+                    ? t('তথ্য আপডেট করুন', 'Update Faculty')
+                    : t('শিক্ষক সেভ করুন', 'Save Faculty')}
               </span>
             </button>
           </div>

@@ -1,4 +1,5 @@
 import { readSheet } from 'read-excel-file/browser';
+import { isSafeImageSrc } from './imageUtils';
 import {
   BSPI_DEPARTMENTS,
   SEMESTERS,
@@ -34,6 +35,7 @@ export interface ValidatedFacultyImportRow {
   contact_email: string;
   qualification: string;
   subjects: string;
+  photo_url?: string;
 }
 
 export interface ImportRowError {
@@ -609,24 +611,39 @@ export function validateFacultyImportRecords(
       'বিষয়',
     ]).slice(0, 240);
 
+    const safePhotoUrl =
+      isSafeImageSrc(pickField(record, ['photo_url', 'photo', 'avatar'])) ?? '';
+
     if (!fullName) errors.push('শিক্ষকের নাম খালি রাখা যাবে না');
     if (!designation) errors.push('পদবি খালি রাখা যাবে না');
 
     const deptResult = parseBspiDepartmentStrict(rawDept);
     if (!deptResult.value && deptResult.error) errors.push(deptResult.error);
 
+    const desigLower = designation.toLowerCase();
     const guestFromText =
       rawGuest === 'true' ||
       rawGuest === 'yes' ||
       rawGuest === '1' ||
       rawGuest === 'হ্যাঁ' ||
-      designation.toLowerCase().includes('guest') ||
-      designation.includes('অতিথি');
+      desigLower.includes('guest') ||
+      desigLower.includes('part-time') ||
+      desigLower.includes('part time') ||
+      desigLower.includes('visiting') ||
+      designation.includes('অতিথি') ||
+      designation.includes('খন্ডকালীন');
+
+    const explicitNonGuest =
+      rawGuest === 'false' ||
+      rawGuest === 'no' ||
+      rawGuest === '0' ||
+      rawGuest === 'না';
 
     const shiftResult = parseFacultyShiftStrict(rawShift, guestFromText);
     if (!shiftResult.value && shiftResult.error) errors.push(shiftResult.error);
 
-    const isGuestTeacher = guestFromText || shiftResult.value === 'Both Shifts';
+    const isGuestTeacher =
+      guestFromText || (!explicitNonGuest && shiftResult.value === 'Both Shifts');
 
     if (errors.length > 0 || !deptResult.value || !shiftResult.value) {
       invalidRows.push({
@@ -646,6 +663,7 @@ export function validateFacultyImportRecords(
         contact_email: contactEmail,
         qualification,
         subjects,
+        ...(safePhotoUrl ? { photo_url: safePhotoUrl } : {}),
       });
     }
   }

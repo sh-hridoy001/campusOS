@@ -29,6 +29,12 @@ import {
 } from '../types';
 import { AvatarBadge } from './BioDataModal';
 import { useToast } from './ToastProvider';
+import {
+  localizeDepartment,
+  localizeSemester,
+  localizeShift,
+  useLanguage,
+} from '../lib/i18n';
 
 interface ProfileBioModalProps {
   open: boolean;
@@ -38,23 +44,6 @@ interface ProfileBioModalProps {
   onClose: () => void;
 }
 
-const SEMESTER_BN: Record<SemesterType, string> = {
-  '1st Semester': '১ম সেমিস্টার',
-  '2nd Semester': '২য় সেমিস্টার',
-  '3rd Semester': '৩য় সেমিস্টার',
-  '4th Semester': '৪র্থ সেমিস্টার',
-  '5th Semester': '৫ম সেমিস্টার',
-  '6th Semester': '৬ষ্ঠ সেমিস্টার',
-  '7th Semester': '৭ম সেমিস্টার',
-  '8th Semester': '৮ম সেমিস্টার',
-};
-
-const SHIFT_BN: Record<string, string> = {
-  '1st Shift': '১ম শিফট',
-  '2nd Shift': '২য় শিফট',
-  'Both Shifts': 'উভয় শিফট (১ম ও ২য় শিফট)',
-};
-
 export function ProfileBioModal({
   open,
   profile,
@@ -63,6 +52,7 @@ export function ProfileBioModal({
   onClose,
 }: ProfileBioModalProps) {
   const { showToast } = useToast();
+  const { lang, t } = useLanguage();
 
   const defaultMode: 'student' | 'teacher' =
     profile.role === 'teacher' || existingFaculty ? 'teacher' : 'student';
@@ -204,7 +194,11 @@ export function ProfileBioModal({
       const compressed = await compressProfileImage(file);
       setPhotoUrl(compressed);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'ছবি প্রসেস করা যায়নি।');
+      setError(
+        err instanceof Error
+          ? err.message
+          : t('ছবি প্রসেস করা যায়নি।', 'Failed to process image.'),
+      );
     } finally {
       setUploadingPhoto(false);
       e.target.value = '';
@@ -216,16 +210,16 @@ export function ProfileBioModal({
     setError(null);
     const cleanName = fullName.trim().slice(0, 120);
     if (!cleanName) {
-      setError('পুরো নাম লিখুন।');
+      setError(t('পুরো নাম লিখুন।', 'Please enter your full name.'));
       return;
     }
 
     if (bioType === 'student' && !rollNumber.trim()) {
-      setError('বোর্ড রোল নম্বর লিখুন।');
+      setError(t('বোর্ড রোল নম্বর লিখুন।', 'Please enter your board roll number.'));
       return;
     }
     if (bioType === 'teacher' && !designation.trim()) {
-      setError('শিক্ষকের পদবি লিখুন।');
+      setError(t('শিক্ষকের পদবি লিখুন।', 'Please select or enter faculty designation.'));
       return;
     }
 
@@ -317,8 +311,8 @@ export function ProfileBioModal({
 
       showToast({
         type: 'success',
-        title: 'আপনার প্রোফাইল ও বায়োডাটা সেভ হয়েছে',
-        description: `${cleanName} · ${department}`,
+        title: t('আপনার প্রোফাইল ও বায়োডাটা সেভ হয়েছে', 'Your profile & bio-data have been saved'),
+        description: `${cleanName} · ${localizeDepartment(department, lang)}`,
       });
       onClose();
     } catch (err) {
@@ -326,7 +320,7 @@ export function ProfileBioModal({
       setError(msg);
       showToast({
         type: 'error',
-        title: 'প্রোফাইল আপডেট ব্যর্থ হয়েছে',
+        title: t('প্রোফাইল আপডেট ব্যর্থ হয়েছে', 'Profile update failed'),
         description: msg,
       });
     } finally {
@@ -353,17 +347,20 @@ export function ProfileBioModal({
               id="my-profile-modal-title"
               className="text-base font-bold text-slate-900"
             >
-              আমার প্রোফাইল ও বায়োডাটা
+              {t('আমার প্রোফাইল ও বায়োডাটা', 'My Profile & Bio-Data')}
             </h2>
             <p className="text-xs text-slate-500">
-              এই তথ্য ক্যাম্পাস ডিরেক্টরি ও অ্যাডমিন প্যানেলে সংরক্ষিত থাকবে
+              {t(
+                'এই তথ্য ক্যাম্পাস ডিরেক্টরি ও অ্যাডমিন প্যানেলে সংরক্ষিত থাকবে',
+                'This information will be saved in the campus directory and admin panel',
+              )}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
-            aria-label="বন্ধ করুন"
+            aria-label={t('বন্ধ করুন', 'Close')}
           >
             <X className="w-4 h-4" />
           </button>
@@ -380,11 +377,17 @@ export function ProfileBioModal({
           <div className="flex items-center gap-4 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
             <AvatarBadge name={fullName || profile.full_name} photoUrl={photoUrl} size="lg" />
             <div className="flex-1 min-w-0 space-y-1.5">
-              <p className="text-xs font-semibold text-slate-800">প্রোফাইল ছবি</p>
+              <p className="text-xs font-semibold text-slate-800">
+                {t('প্রোফাইল ছবি', 'Profile Photo')}
+              </p>
               <div className="flex flex-wrap items-center gap-2">
                 <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer">
                   <Camera className="w-3.5 h-3.5 text-blue-700" />
-                  <span>{uploadingPhoto ? 'প্রসেস হচ্ছে...' : 'ছবি নির্বাচন করুন'}</span>
+                  <span>
+                    {uploadingPhoto
+                      ? t('প্রসেস হচ্ছে...', 'Processing...')
+                      : t('ছবি নির্বাচন করুন', 'Choose Photo')}
+                  </span>
                   <input
                     type="file"
                     accept="image/jpeg,image/png,image/webp"
@@ -400,7 +403,7 @@ export function ProfileBioModal({
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 text-xs text-red-700 hover:bg-red-50 cursor-pointer"
                   >
                     <Trash2 className="w-3 h-3" />
-                    <span>মুছুন</span>
+                    <span>{t('মুছুন', 'Remove')}</span>
                   </button>
                 )}
               </div>
@@ -420,7 +423,7 @@ export function ProfileBioModal({
                 }`}
               >
                 <GraduationCap className="w-3.5 h-3.5 text-blue-700" />
-                <span>শিক্ষার্থী প্রোফাইল</span>
+                <span>{t('শিক্ষার্থী প্রোফাইল', 'Student Profile')}</span>
               </button>
               <button
                 type="button"
@@ -432,7 +435,7 @@ export function ProfileBioModal({
                 }`}
               >
                 <UserCheck className="w-3.5 h-3.5 text-blue-700" />
-                <span>শিক্ষক প্রোফাইল</span>
+                <span>{t('শিক্ষক প্রোফাইল', 'Faculty Profile')}</span>
               </button>
             </div>
           )}
@@ -440,7 +443,7 @@ export function ProfileBioModal({
           <div className="grid sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                পুরো নাম *
+                {t('পুরো নাম *', 'Full Name *')}
               </label>
               <input
                 type="text"
@@ -454,7 +457,7 @@ export function ProfileBioModal({
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                ইমেইল *
+                {t('ইমেইল *', 'Email *')}
               </label>
               <input
                 type="email"
@@ -467,7 +470,7 @@ export function ProfileBioModal({
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                টেকনোলজি / ডিপার্টমেন্ট *
+                {t('টেকনোলজি / ডিপার্টমেন্ট *', 'Technology / Department *')}
               </label>
               <select
                 value={department}
@@ -478,7 +481,7 @@ export function ProfileBioModal({
               >
                 {BSPI_DEPARTMENTS.map((d) => (
                   <option key={d} value={d}>
-                    {d}
+                    {localizeDepartment(d, lang)}
                   </option>
                 ))}
               </select>
@@ -486,7 +489,7 @@ export function ProfileBioModal({
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                মোবাইল নম্বর
+                {t('মোবাইল নম্বর', 'Mobile Number')}
               </label>
               <input
                 type="text"
@@ -503,7 +506,7 @@ export function ProfileBioModal({
             <div className="grid sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  বোর্ড রোল নম্বর *
+                  {t('বোর্ড রোল নম্বর *', 'Board Roll Number *')}
                 </label>
                 <input
                   type="text"
@@ -511,26 +514,26 @@ export function ProfileBioModal({
                   maxLength={40}
                   value={rollNumber}
                   onChange={(e) => setRollNumber(e.target.value)}
-                  placeholder="যেমন: 654321"
+                  placeholder={t('যেমন: 654321', 'e.g. 654321')}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
                 />
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  রেজিস্ট্রেশন নম্বর
+                  {t('রেজিস্ট্রেশন নম্বর', 'Registration Number')}
                 </label>
                 <input
                   type="text"
                   maxLength={40}
                   value={regNumber}
                   onChange={(e) => setRegNumber(e.target.value)}
-                  placeholder="যেমন: 1502234567"
+                  placeholder={t('যেমন: 1502234567', 'e.g. 1502234567')}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono"
                 />
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  শিফট *
+                  {t('শিফট *', 'Shift *')}
                 </label>
                 <select
                   value={studentShift}
@@ -539,14 +542,14 @@ export function ProfileBioModal({
                 >
                   {SHIFTS.map((s) => (
                     <option key={s} value={s}>
-                      {SHIFT_BN[s] ?? s}
+                      {localizeShift(s, lang)}
                     </option>
                   ))}
                 </select>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  সেমিস্টার *
+                  {t('সেমিস্টার *', 'Semester *')}
                 </label>
                 <select
                   value={semester}
@@ -555,60 +558,60 @@ export function ProfileBioModal({
                 >
                   {SEMESTERS.map((sem) => (
                     <option key={sem} value={sem}>
-                      {SEMESTER_BN[sem]}
+                      {localizeSemester(sem, lang)}
                     </option>
                   ))}
                 </select>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  ব্যাচ (Batch)
+                  {t('ব্যাচ', 'Batch')}
                 </label>
                 <input
                   type="text"
                   maxLength={30}
                   value={batch}
                   onChange={(e) => setBatch(e.target.value)}
-                  placeholder="যেমন: ২০২৩ বা ৫৮তম"
+                  placeholder={t('যেমন: ২০২৩ বা ৫৮তম', 'e.g. 2023 or 58th')}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                 />
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  সেকশন (Section)
+                  {t('সেকশন', 'Section')}
                 </label>
                 <input
                   type="text"
                   maxLength={20}
                   value={section}
                   onChange={(e) => setSection(e.target.value)}
-                  placeholder="যেমন: A / B"
+                  placeholder={t('যেমন: A / B', 'e.g. A / B')}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                 />
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  সেশন
+                  {t('সেশন', 'Session')}
                 </label>
                 <input
                   type="text"
                   maxLength={30}
                   value={sessionYear}
                   onChange={(e) => setSessionYear(e.target.value)}
-                  placeholder="যেমন: ২০২৩-২৪"
+                  placeholder={t('যেমন: 2023-24', 'e.g. 2023-24')}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                 />
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  রক্তের গ্রুপ
+                  {t('রক্তের গ্রুপ', 'Blood Group')}
                 </label>
                 <select
                   value={bloodGroup}
                   onChange={(e) => setBloodGroup(e.target.value)}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                 >
-                  <option value="">নির্বাচন করুন</option>
+                  <option value="">{t('নির্বাচন করুন', 'Select')}</option>
                   {BLOOD_GROUPS.map((bg) => (
                     <option key={bg} value={bg}>
                       {bg}
@@ -637,16 +640,16 @@ export function ProfileBioModal({
                 />
                 <span className="text-xs text-slate-700 leading-relaxed">
                   <strong className="font-semibold text-slate-900">
-                    অতিথি শিক্ষক (Guest Teacher)
+                    {t('খণ্ডকালীন / অতিথি শিক্ষক', 'Guest / Part-Time Teacher')}
                   </strong>{' '}
-                  — ১ম ও ২য় উভয় শিফটে ক্লাস নেওয়ার অপশন সক্রিয় করুন।
+                  — {t('১ম ও ২য় উভয় শিফটে ক্লাস নেওয়ার অপশন সক্রিয় করুন।', 'Enable teaching across both 1st & 2nd shifts.')}
                 </span>
               </label>
 
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    পদবি *
+                    {t('পদবি *', 'Designation *')}
                   </label>
                   <select
                     value={
@@ -669,7 +672,7 @@ export function ProfileBioModal({
 
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    ক্লাস শিফট *
+                    {t('ক্লাস শিফট *', 'Class Shift *')}
                   </label>
                   <select
                     value={teacherShift}
@@ -680,7 +683,7 @@ export function ProfileBioModal({
                   >
                     {FACULTY_SHIFTS.map((s) => (
                       <option key={s} value={s}>
-                        {SHIFT_BN[s] ?? s}
+                        {localizeShift(s, lang)}
                       </option>
                     ))}
                   </select>
@@ -688,28 +691,28 @@ export function ProfileBioModal({
 
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    শিক্ষাগত যোগ্যতা
+                    {t('শিক্ষাগত যোগ্যতা', 'Qualification')}
                   </label>
                   <input
                     type="text"
                     maxLength={160}
                     value={qualification}
                     onChange={(e) => setQualification(e.target.value)}
-                    placeholder="যেমন: B.Sc in CSE / M.Sc"
+                    placeholder={t('যেমন: B.Sc in CSE / M.Sc', 'e.g. B.Sc in CSE / M.Sc')}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    পাঠদানের বিষয়সমূহ
+                    {t('পাঠদানের বিষয়সমূহ', 'Subjects Taught')}
                   </label>
                   <input
                     type="text"
                     maxLength={240}
                     value={subjects}
                     onChange={(e) => setSubjects(e.target.value)}
-                    placeholder="যেমন: Python, Database"
+                    placeholder={t('যেমন: Python, Database', 'e.g. Python, Database')}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                   />
                 </div>
@@ -719,14 +722,17 @@ export function ProfileBioModal({
 
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              সংক্ষিপ্ত পরিচিতি / ঠিকানা (ঐচ্ছিক)
+              {t('সংক্ষিপ্ত পরিচিতি / ঠিকানা (ঐচ্ছিক)', 'Short Bio / Address (Optional)')}
             </label>
             <textarea
               rows={2}
               maxLength={500}
               value={bio}
               onChange={(e) => setBio(e.target.value)}
-              placeholder="অভিজ্ঞতা, আগ্রহ বা ঠিকানা সংক্ষেপে লিখুন..."
+              placeholder={t(
+                'অভিজ্ঞতা, আগ্রহ বা ঠিকানা সংক্ষেপে লিখুন...',
+                'Briefly write your experience, interests, or address...',
+              )}
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
             />
           </div>
@@ -738,14 +744,16 @@ export function ProfileBioModal({
             onClick={onClose}
             className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
           >
-            বাতিল
+            {t('বাতিল', 'Cancel')}
           </button>
           <button
             type="submit"
             disabled={saving || uploadingPhoto}
             className="px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
           >
-            {saving ? 'সংরক্ষণ হচ্ছে...' : 'প্রোফাইল সেভ করুন'}
+            {saving
+              ? t('সংরক্ষণ হচ্ছে...', 'Saving...')
+              : t('প্রোফাইল সেভ করুন', 'Save Profile')}
           </button>
         </div>
       </form>

@@ -18,33 +18,21 @@ import {
 import {
   type CampusFacultyRecord,
   type CampusStudentRecord,
-  type SemesterType,
   type StudentPrivateInfo,
   type UserRole,
 } from '../types';
 import { isSafeImageSrc } from '../lib/imageUtils';
 import { fetchStudentPrivateInfo } from '../lib/studentDirectory';
+import {
+  localizeDepartment,
+  localizeSemester,
+  localizeShift,
+  useLanguage,
+} from '../lib/i18n';
 
 export type SelectedBioTarget =
   | { kind: 'student'; record: CampusStudentRecord }
   | { kind: 'faculty'; record: CampusFacultyRecord };
-
-const SEMESTER_BN: Record<SemesterType, string> = {
-  '1st Semester': '১ম সেমিস্টার',
-  '2nd Semester': '২য় সেমিস্টার',
-  '3rd Semester': '৩য় সেমিস্টার',
-  '4th Semester': '৪র্থ সেমিস্টার',
-  '5th Semester': '৫ম সেমিস্টার',
-  '6th Semester': '৬ষ্ঠ সেমিস্টার',
-  '7th Semester': '৭ম সেমিস্টার',
-  '8th Semester': '৮ম সেমিস্টার',
-};
-
-const SHIFT_BN: Record<string, string> = {
-  '1st Shift': '১ম শিফট',
-  '2nd Shift': '২য় শিফট',
-  'Both Shifts': 'উভয় শিফট (১ম ও ২য় শিফট)',
-};
 
 function sanitizePhoneHref(phone: string): string | null {
   const cleaned = phone.replace(/[^+\d]/g, '');
@@ -118,6 +106,7 @@ export function BioDataModal({
   onClose,
   onEditStudent,
 }: BioDataModalProps) {
+  const { lang, t } = useLanguage();
   const [privateInfo, setPrivateInfo] = useState<StudentPrivateInfo | null>(null);
   const [loadingPrivate, setLoadingPrivate] = useState(false);
 
@@ -195,8 +184,6 @@ export function BioDataModal({
   const mailHref = email ? sanitizeMailHref(email) : null;
   const phoneHref = phone ? sanitizePhoneHref(phone) : null;
 
-  const batchDisplay = s ? s.batch || s.session || '' : '';
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs"
@@ -219,16 +206,16 @@ export function BioDataModal({
             <span>
               {isStudent
                 ? canViewStudentPII
-                  ? 'শিক্ষার্থী প্রোফাইল ও বায়োডাটা'
-                  : 'শিক্ষার্থী পরিচিতি (পাবলিক প্রোফাইল)'
-                : 'শিক্ষক প্রোফাইল ও বায়োডাটা'}
+                  ? t('শিক্ষার্থী প্রোফাইল ও বায়োডাটা', 'Student Profile & Bio-Data')
+                  : t('শিক্ষার্থী পরিচিতি (পাবলিক প্রোফাইল)', 'Student Profile (Public View)')
+                : t('শিক্ষক প্রোফাইল ও বায়োডাটা', 'Faculty Profile & Bio-Data')}
             </span>
           </div>
           <button
             type="button"
             onClick={onClose}
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
-            aria-label="বন্ধ করুন"
+            aria-label={t('বন্ধ করুন', 'Close')}
           >
             <X className="w-4 h-4" />
           </button>
@@ -242,12 +229,14 @@ export function BioDataModal({
               <p className="text-xs font-medium text-slate-500">
                 {isStudent ? (
                   <span className="font-mono font-semibold text-blue-800 tabular-nums">
-                    বোর্ড রোল: {s?.roll_number}
+                    {t('বোর্ড রোল:', 'Board Roll:')} {s?.roll_number}
                   </span>
                 ) : (
                   <span>
                     {f?.designation}
-                    {f?.is_guest_teacher ? ' · অতিথি শিক্ষক (Guest Teacher)' : ''}
+                    {f?.is_guest_teacher
+                      ? ` · ${t('খণ্ডকালীন / অতিথি শিক্ষক', 'Guest Teacher')}`
+                      : ''}
                   </span>
                 )}
               </p>
@@ -259,13 +248,13 @@ export function BioDataModal({
               </h2>
               <p className="mt-1 text-xs font-medium text-blue-800 flex items-center gap-1.5">
                 <Building2 className="w-3.5 h-3.5 shrink-0" />
-                <span>{target.record.department}</span>
+                <span>{localizeDepartment(target.record.department, lang)}</span>
               </p>
 
               {!isStudent && f?.verification_status === 'pending' && (
                 <p className="mt-2 text-xs font-medium text-amber-700 flex items-center gap-1">
                   <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                  <span>অ্যাডমিন অনুমোদনের অপেক্ষায়</span>
+                  <span>{t('অ্যাডমিন অনুমোদনের অপেক্ষায়', 'Pending Admin Verification')}</span>
                 </p>
               )}
             </div>
@@ -276,10 +265,10 @@ export function BioDataModal({
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
               <p className="text-slate-500 flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5 text-slate-400" />
-                <span>শিফট</span>
+                <span>{t('শিফট', 'Shift')}</span>
               </p>
               <p className="mt-1 text-sm font-semibold text-slate-900">
-                {SHIFT_BN[target.record.shift] ?? target.record.shift}
+                {localizeShift(target.record.shift, lang)}
               </p>
             </div>
 
@@ -288,22 +277,28 @@ export function BioDataModal({
                 <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
                   <p className="text-slate-500 flex items-center gap-1.5">
                     <GraduationCap className="w-3.5 h-3.5 text-slate-400" />
-                    <span>সেমিস্টার</span>
+                    <span>{t('সেমিস্টার', 'Semester')}</span>
                   </p>
                   <p className="mt-1 text-sm font-semibold text-slate-900">
-                    {SEMESTER_BN[s.semester] ?? s.semester}
+                    {localizeSemester(s.semester, lang)}
                   </p>
                 </div>
 
                 <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 sm:col-span-2">
                   <p className="text-slate-500 flex items-center gap-1.5">
                     <Layers className="w-3.5 h-3.5 text-slate-400" />
-                    <span>ব্যাচ ও সেকশন</span>
+                    <span>{t('সেকশন ও ব্যাচ', 'Section & Batch')}</span>
                   </p>
                   <p className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">
-                    {batchDisplay ? `ব্যাচ: ${batchDisplay}` : 'ব্যাচ: উল্লেখ নেই'}
+                    {s.section
+                      ? `${t('সেকশন:', 'Section:')} ${s.section}`
+                      : t('সেকশন: নির্ধারিত নয়', 'Section: Not assigned')}
                     {' · '}
-                    {s.section ? `সেকশন: ${s.section}` : 'সেকশন: —'}
+                    {s.batch
+                      ? `${t('ব্যাচ:', 'Batch:')} ${s.batch}`
+                      : !canViewStudentPII && s.session
+                        ? `${t('সেশন:', 'Session:')} ${s.session}`
+                        : t('ব্যাচ: উল্লেখ নেই', 'Batch: Not specified')}
                   </p>
                 </div>
 
@@ -312,23 +307,24 @@ export function BioDataModal({
                     <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
                       <p className="text-slate-500 flex items-center gap-1.5">
                         <IdCard className="w-3.5 h-3.5 text-slate-400" />
-                        <span>রেজিস্ট্রেশন নম্বর</span>
+                        <span>{t('রেজিস্ট্রেশন নম্বর', 'Registration Number')}</span>
                       </p>
                       <p className="mt-1 text-sm font-mono font-semibold text-slate-900 tabular-nums">
                         {loadingPrivate
-                          ? 'লোড হচ্ছে...'
-                          : resolvedReg || 'উল্লেখ নেই'}
+                          ? t('লোড হচ্ছে...', 'Loading...')
+                          : resolvedReg || t('উল্লেখ নেই', 'Not specified')}
                       </p>
                     </div>
 
                     <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
                       <p className="text-slate-500 flex items-center gap-1.5">
                         <Droplets className="w-3.5 h-3.5 text-slate-400" />
-                        <span>সেশন ও রক্তের গ্রুপ</span>
+                        <span>{t('সেশন ও রক্তের গ্রুপ', 'Session & Blood Group')}</span>
                       </p>
                       <p className="mt-1 text-sm font-semibold text-slate-900 tabular-nums">
-                        {s.session || '—'} ·{' '}
-                        {loadingPrivate ? '...' : resolvedBlood || '—'}
+                        {t('সেশন:', 'Session:')} {s.session || t('উল্লেখ নেই', 'N/A')} ·{' '}
+                        {t('রক্ত:', 'Blood:')}{' '}
+                        {loadingPrivate ? '...' : resolvedBlood || t('উল্লেখ নেই', 'N/A')}
                       </p>
                     </div>
                   </>
@@ -339,10 +335,12 @@ export function BioDataModal({
                 <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
                   <p className="text-slate-500 flex items-center gap-1.5">
                     <UserCheck className="w-3.5 h-3.5 text-slate-400" />
-                    <span>শিক্ষক ধরন</span>
+                    <span>{t('শিক্ষক ধরন', 'Faculty Type')}</span>
                   </p>
                   <p className="mt-1 text-sm font-semibold text-slate-900">
-                    {f.is_guest_teacher ? 'অতিথি শিক্ষক (Guest)' : 'নিয়মিত শিক্ষক'}
+                    {f.is_guest_teacher
+                      ? t('খণ্ডকালীন / অতিথি শিক্ষক', 'Guest / Part-Time Teacher')
+                      : t('নিয়মিত শিক্ষক', 'Regular Faculty')}
                   </p>
                 </div>
 
@@ -350,7 +348,7 @@ export function BioDataModal({
                   <div className="sm:col-span-2 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
                     <p className="text-slate-500 flex items-center gap-1.5">
                       <GraduationCap className="w-3.5 h-3.5 text-slate-400" />
-                      <span>শিক্ষাগত যোগ্যতা</span>
+                      <span>{t('শিক্ষাগত যোগ্যতা', 'Qualification')}</span>
                     </p>
                     <p className="mt-1 text-sm font-semibold text-slate-900">
                       {f.qualification}
@@ -362,7 +360,7 @@ export function BioDataModal({
                   <div className="sm:col-span-2 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
                     <p className="text-slate-500 flex items-center gap-1.5">
                       <BookOpen className="w-3.5 h-3.5 text-slate-400" />
-                      <span>পাঠদানের বিষয়সমূহ</span>
+                      <span>{t('পাঠদানের বিষয়সমূহ', 'Subjects Taught')}</span>
                     </p>
                     <p className="mt-1 text-sm font-medium text-slate-900">
                       {f.subjects}
@@ -378,7 +376,10 @@ export function BioDataModal({
             <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-600 flex items-start gap-2.5">
               <Lock className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
               <span>
-                শিক্ষার্থীর ব্যক্তিগত ফোন নম্বর, ইমেইল, রেজিস্ট্রেশন নম্বর ও ঠিকানা প্রাইভেসি নীতিমালা অনুযায়ী শুধুমাত্র শিক্ষক, অ্যাডমিন ও সংশ্লিষ্ট শিক্ষার্থীর জন্য সংরক্ষিত।
+                {t(
+                  'শিক্ষার্থীর ব্যক্তিগত ফোন নম্বর, ইমেইল, রেজিস্ট্রেশন নম্বর ও ঠিকানা প্রাইভেসি নীতিমালা অনুযায়ী শুধুমাত্র শিক্ষক, অ্যাডমিন ও সংশ্লিষ্ট শিক্ষার্থীর জন্য সংরক্ষিত।',
+                  'Personal phone number, email, registration number, and address are restricted to faculty, admins, and the student themselves under privacy policy.',
+                )}
               </span>
             </div>
           )}
@@ -386,7 +387,9 @@ export function BioDataModal({
           {/* Contact Information (Teachers + Authorized Student Viewers) */}
           {(!isStudent || canViewStudentPII) && (phone || email) && (
             <div className="pt-4 border-t border-slate-200/80 space-y-2.5">
-              <p className="text-xs font-semibold text-slate-500">যোগাযোগের তথ্য</p>
+              <p className="text-xs font-semibold text-slate-500">
+                {t('যোগাযোগের তথ্য', 'Contact Information')}
+              </p>
               <div className="grid sm:grid-cols-2 gap-2.5 text-xs">
                 {phone && (
                   <div className="flex items-center gap-2 p-3 rounded-xl border border-slate-200/90 bg-white font-mono tabular-nums">
@@ -425,7 +428,9 @@ export function BioDataModal({
           {/* Bio Note */}
           {resolvedBio && (
             <div className="pt-4 border-t border-slate-200/80 space-y-1.5">
-              <p className="text-xs font-semibold text-slate-500">সংক্ষিপ্ত পরিচিতি</p>
+              <p className="text-xs font-semibold text-slate-500">
+                {t('সংক্ষিপ্ত পরিচিতি', 'Short Bio')}
+              </p>
               <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">
                 {resolvedBio}
               </p>
@@ -447,7 +452,7 @@ export function BioDataModal({
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-blue-200 bg-blue-50 text-blue-800 text-xs font-semibold hover:bg-blue-100 cursor-pointer whitespace-nowrap"
               >
                 <Pencil className="w-3.5 h-3.5" />
-                <span>তথ্য এডিট করুন</span>
+                <span>{t('তথ্য এডিট করুন', 'Edit Details')}</span>
               </button>
             )}
           <button
@@ -455,7 +460,7 @@ export function BioDataModal({
             onClick={onClose}
             className="px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer"
           >
-            বন্ধ করুন
+            {t('বন্ধ করুন', 'Close')}
           </button>
         </div>
       </div>
