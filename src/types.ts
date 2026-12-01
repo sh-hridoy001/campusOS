@@ -1,4 +1,5 @@
 export type UserRole = 'student' | 'teacher' | 'manager' | 'admin';
+export type UserAccountStatus = 'active' | 'disabled';
 
 export interface PendingRoleInvite {
   id: string;
@@ -109,6 +110,7 @@ export interface UserProfile {
   uid: string;
   full_name: string;
   role: UserRole;
+  status?: UserAccountStatus;
   department: string;
   shift?: ShiftType;
   semester?: SemesterType;
@@ -224,6 +226,29 @@ export interface CampusFacultyRecord {
   photo_url?: string;
   verification_status?: FacultyVerificationStatus;
   created_by: string;
+  created_at?: string;
+}
+
+export type AuditLogAction =
+  | 'role_change'
+  | 'user_disable'
+  | 'user_enable'
+  | 'user_delete'
+  | 'bulk_import_students'
+  | 'bulk_import_faculty'
+  | 'record_delete'
+  | 'pending_invite_create'
+  | 'invite_revoke'
+  | 'teacher_approve';
+
+export interface AuditLogEntry {
+  id: string;
+  action: AuditLogAction;
+  actor_uid: string;
+  actor_name: string;
+  actor_email: string;
+  target_label: string;
+  details: string;
   created_at?: string;
 }
 

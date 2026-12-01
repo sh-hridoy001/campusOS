@@ -203,6 +203,30 @@ export async function assignUserRole(
   });
 }
 
+export async function manageUserAccount(
+  token: string,
+  payload: {
+    uid: string;
+    email?: string;
+    action: 'disable' | 'enable' | 'delete';
+    deleteDirectoryRecords?: boolean;
+  },
+): Promise<{
+  uid: string;
+  action: 'disable' | 'enable' | 'delete';
+  status?: 'active' | 'disabled';
+  deleted?: boolean;
+  authUpdated?: boolean;
+  authDeleted?: boolean;
+  profileSynced?: boolean;
+  profileDeleted?: boolean;
+}> {
+  return apiRequest('/api/admin/manage-user', token, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function claimPendingRole(
   token: string,
 ): Promise<{ claimed: boolean; role?: UserRole; department?: string }> {

@@ -23,6 +23,11 @@
           "enum": ["student", "teacher", "manager", "admin"],
           "description": "Academic or management role within CampusOS."
         },
+        "status": {
+          "type": "string",
+          "enum": ["active", "disabled"],
+          "description": "Account access status controlled by Super Admin (active or disabled)."
+        },
         "department": {
           "type": "string",
           "minLength": 1,
@@ -552,6 +557,72 @@
         }
       },
       "required": ["email", "role", "department", "assigned_by", "created_at"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative audit trail recording Super Admin role updates, user status actions, bulk imports, and deletions.",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "role_change",
+            "user_disable",
+            "user_enable",
+            "user_delete",
+            "bulk_import_students",
+            "bulk_import_faculty",
+            "record_delete",
+            "invite_revoke"
+          ],
+          "description": "Type of administrative action performed."
+        },
+        "actor_uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the Super Admin who performed the action."
+        },
+        "actor_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display name of the acting Super Admin."
+        },
+        "actor_email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Email address of the acting Super Admin."
+        },
+        "target_label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Short label identifying the target user or import batch."
+        },
+        "details": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Concise summary of the change."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when action occurred."
+        }
+      },
+      "required": [
+        "action",
+        "actor_uid",
+        "actor_name",
+        "actor_email",
+        "target_label",
+        "details",
+        "created_at"
+      ]
     }
   },
   "firestore": {
@@ -582,6 +653,10 @@
     "/campus_faculty/{facultyId}": {
       "schema": { "$ref": "#/entities/CampusFaculty" },
       "description": "Campus faculty directory readable by signed-in campus members and managed by verified admins or campus managers."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable admin activity audit logs readable and appendable only by verified Super Admins."
     }
   }
 }

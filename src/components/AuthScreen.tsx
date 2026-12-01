@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  BellRing,
   Building2,
   Camera,
+  CheckCircle2,
   Clock,
   ExternalLink,
   GraduationCap,
@@ -10,9 +12,12 @@ import {
   Lock,
   Mail,
   Phone,
+  Search,
+  ShieldCheck,
   Trash2,
   User,
   UserCheck,
+  X,
 } from 'lucide-react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import {
@@ -53,9 +58,72 @@ import {
   useLanguage,
 } from '../lib/i18n';
 import { AvatarBadge } from './BioDataModal';
+import { PWAInstallButton } from './PWAComponents';
 import { useToast } from './ToastProvider';
 
 type SignupAccountCategory = 'student' | 'teacher';
+type ShowcaseRoleKey = 'student' | 'teacher' | 'admin';
+
+const ROLE_SHOWCASE_PREVIEWS: Record<
+  ShowcaseRoleKey,
+  {
+    labelBn: string;
+    labelEn: string;
+    summaryBn: string;
+    summaryEn: string;
+    pointsBn: string[];
+    pointsEn: string[];
+  }
+> = {
+  student: {
+    labelBn: 'শিক্ষার্থীদের জন্য',
+    labelEn: 'For Students',
+    summaryBn: 'বোর্ড রোল, শিফট ও সেমিস্টার অনুযায়ী আজকের ক্লাস এবং একাডেমিক রিসোর্স।',
+    summaryEn: "Today's classes, urgent notices, and study PDFs tailored to your roll, shift & semester.",
+    pointsBn: [
+      'আজকের লাইভ ও পরবর্তী ক্লাস রুটিন এবং রুম নম্বর',
+      'BTEB প্রবিধান ২০২২ বইয়ের তালিকা ও PDF স্টাডি নোট',
+      '৬টি টেকনোলজির শিক্ষার্থী-শিক্ষক ডিরেক্টরি ও জরুরি নোটিশ',
+    ],
+    pointsEn: [
+      'Live & upcoming class spotlight with room numbers',
+      'BTEB Probidhan 2022 booklists & downloadable PDF notes',
+      '6-technology campus directory & urgent notice alerts',
+    ],
+  },
+  teacher: {
+    labelBn: 'শিক্ষকদের জন্য',
+    labelEn: 'For Teachers',
+    summaryBn: '১ম ও ২য় শিফট অথবা উভয় শিফটের অতিথি শিক্ষকদের ক্লাস ও নোটিশ ওয়ার্কস্পেস।',
+    summaryEn: 'Unified teaching workspace for regular and both-shift guest faculty.',
+    pointsBn: [
+      'নিজস্ব ও পুরো ডিপার্টমেন্টের সাপ্তাহিক ক্লাস শিডিউল',
+      'নির্দিষ্ট শিফট ও সেমিস্টার লক্ষ্য করে ডিপার্টমেন্টাল নোটিশ',
+      'দ্রুত লেকচার শীট / PDF নোট আপলোড ও শিক্ষার্থী তালিকা',
+    ],
+    pointsEn: [
+      'Personal & department weekly timetables in one view',
+      'Targeted department notices by shift and semester',
+      'Quick PDF study resource sharing & student rosters',
+    ],
+  },
+  admin: {
+    labelBn: 'অ্যাডমিনদের জন্য',
+    labelEn: 'For Admins',
+    summaryBn: 'নিরাপদ রোল ম্যানেজমেন্ট, ডুপ্লিকেট চেকসহ বাল্ক ইম্পোর্ট এবং অডিট লগ।',
+    summaryEn: 'Secure role governance, duplicate-checked bulk imports & immutable audit logs.',
+    pointsBn: [
+      'ছবি বা CSV/Excel ইম্পোর্টের আগে ইনলাইন এডিট ও ডুপ্লিকেট যাচাই',
+      'তাৎক্ষণিক রোল পরিবর্তন, সক্রিয়/নিষ্ক্রিয় ও নিরাপদ অপসারণ',
+      'সুপার অ্যাডমিন অ্যাক্টিভিটি অডিট লগ এবং টেকনোলজি পরিসংখ্যান',
+    ],
+    pointsEn: [
+      'Inline-editable import preview with duplicate detection',
+      'Instant role dropdown assignment, status toggle & safe removal',
+      'Immutable Super Admin audit logs & technology analytics',
+    ],
+  },
+};
 
 interface AuthScreenProps {
   onProfileCreated?: () => void;
@@ -101,6 +169,20 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [imgFailed, setImgFailed] = useState(false);
+  const [previewRole, setPreviewRole] = useState<ShowcaseRoleKey>('student');
+  const [techQuery, setTechQuery] = useState('');
+
+  const filteredTechnologies = useMemo(() => {
+    const q = techQuery.trim().toLowerCase();
+    if (!q) return BSPI_DEPARTMENTS;
+    return BSPI_DEPARTMENTS.filter((dept) => {
+      const en = dept.toLowerCase();
+      const bn = localizeDepartment(dept, 'bn').toLowerCase();
+      return en.includes(q) || bn.includes(q);
+    });
+  }, [techQuery]);
+
+  const activeShowcase = ROLE_SHOWCASE_PREVIEWS[previewRole];
 
   function savePendingContext(cleanEmail?: string) {
     try {
@@ -409,7 +491,8 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
                 CampusOS
               </span>
             </div>
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2">
+              <PWAInstallButton compact />
               <LanguageToggle compact />
               <a
                 href={BSPI_INSTITUTE.websiteUrl}
@@ -1225,61 +1308,142 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
             initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.28, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
-            className="relative z-10 w-full p-10 xl:p-12"
+            className="relative z-10 w-full p-8 xl:p-11"
           >
-            <div className="max-w-xl rounded-2xl bg-slate-950/65 backdrop-blur-md border border-white/15 p-8 text-white shadow-2xl">
-              <p className="text-xs font-medium text-blue-200 tracking-wide mb-2.5 tabular-nums">
-                {t(
-                  `স্থাপিত ${BSPI_INSTITUTE.established} · কাপ্তাই, রাঙ্গামাটি · কোড ${BSPI_INSTITUTE.instituteCode}`,
-                  `Est. ${BSPI_INSTITUTE.established} · Kaptai, Rangamati · Code ${BSPI_INSTITUTE.instituteCode}`,
-                )}
-              </p>
-              <h2 className="text-2xl xl:text-3xl font-bold tracking-tight leading-snug text-balance">
-                {t(
-                  'বাংলাদেশ সুইডেন পলিটেকনিক ইনস্টিটিউট — শিক্ষার্থী ও শিক্ষকদের সম্মিলিত পোর্টাল।',
-                  'Bangladesh Sweden Polytechnic Institute — Unified Student & Faculty Portal.',
-                )}
-              </h2>
-              <p className="mt-2.5 text-sm text-slate-300 leading-relaxed">
-                {t(
-                  'প্রতিটি শিক্ষার্থী ও শিক্ষকের পূর্ণ বায়োডাটা প্রোফাইল, ১ম ও ২য় শিফট এবং উভয় শিফটের অতিথি শিক্ষকদের রুটিন, নোটিশ ও AI সহায়তা এক জায়গায়।',
-                  'Complete student and faculty bio-data profiles, 1st & 2nd shift schedules, guest faculty timetables, official notices, and AI academic tools in one place.',
-                )}
-              </p>
+            <div className="max-w-xl rounded-2xl bg-slate-950/75 backdrop-blur-md border border-white/15 p-7 text-white shadow-2xl space-y-5">
+              {/* Urgent BSPI Campus Bulletin */}
+              <div className="rounded-xl border border-amber-400/35 bg-amber-500/15 px-3.5 py-2.5 flex items-start gap-2.5">
+                <BellRing className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                <div className="text-xs leading-relaxed">
+                  <p className="font-semibold text-amber-100">
+                    {t(
+                      'জরুরি ক্যাম্পাস পোর্টাল আপডেট · বিএসপিআই কাপ্তাই',
+                      'BSPI Kaptai Academic Portal Notice',
+                    )}
+                  </p>
+                  <p className="text-amber-100/85 mt-0.5">
+                    {t(
+                      '১ম ও ২য় শিফটের ক্লাস রুটিন, প্রবিধান ২০২২ বই ও জরুরি নোটিশ দেখতে সাইন ইন করুন।',
+                      'Sign in to view 1st & 2nd shift routines, Probidhan 2022 booklists, and urgent circulars.',
+                    )}
+                  </p>
+                </div>
+              </div>
 
-              <div className="mt-6 pt-5 border-t border-white/15 grid grid-cols-3 gap-5 text-sm">
-                <div>
-                  <p className="font-semibold text-white">
-                    {t('৬টি টেকনোলজি', '6 Technologies')}
-                  </p>
-                  <p className="text-xs text-slate-300 mt-1">
-                    {t(
-                      'CST, Electrical, Mechanical, Automobile, Construction ও Civil (Wood)',
-                      'CST, Electrical, Mechanical, Automobile, Construction & Civil (Wood)',
-                    )}
-                  </p>
+              <div>
+                <p className="text-xs font-medium text-blue-200 tracking-wide mb-2 tabular-nums">
+                  {t(
+                    `স্থাপিত ${BSPI_INSTITUTE.established} · কাপ্তাই, রাঙ্গামাটি · কোড ${BSPI_INSTITUTE.instituteCode}`,
+                    `Est. ${BSPI_INSTITUTE.established} · Kaptai, Rangamati · Code ${BSPI_INSTITUTE.instituteCode}`,
+                  )}
+                </p>
+                <h2 className="text-2xl font-bold tracking-tight leading-snug text-balance">
+                  {t(
+                    'বাংলাদেশ সুইডেন পলিটেকনিক ইনস্টিটিউট — ডিজিটাল ক্যাম্পাস হাব।',
+                    'Bangladesh Sweden Polytechnic Institute — Unified Digital Campus Hub.',
+                  )}
+                </h2>
+              </div>
+
+              {/* Interactive Role Preview Tabs */}
+              <div className="rounded-xl border border-white/15 bg-white/[0.05] p-4 space-y-3">
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-slate-900/75 border border-white/10">
+                  {(['student', 'teacher', 'admin'] as ShowcaseRoleKey[]).map((key) => {
+                    const active = previewRole === key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setPreviewRole(key)}
+                        className={`py-1.5 px-2 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                          active
+                            ? 'bg-blue-600 text-white shadow-xs'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {lang === 'bn'
+                          ? ROLE_SHOWCASE_PREVIEWS[key].labelBn
+                          : ROLE_SHOWCASE_PREVIEWS[key].labelEn}
+                      </button>
+                    );
+                  })}
                 </div>
-                <div>
-                  <p className="font-semibold text-white">
-                    {t('শিক্ষার্থী ও শিক্ষক প্রোফাইল', 'Student & Faculty Profiles')}
+
+                <p className="text-xs text-slate-200 leading-relaxed">
+                  {lang === 'bn' ? activeShowcase.summaryBn : activeShowcase.summaryEn}
+                </p>
+                <ul className="space-y-1.5">
+                  {(lang === 'bn'
+                    ? activeShowcase.pointsBn
+                    : activeShowcase.pointsEn
+                  ).map((point) => (
+                    <li
+                      key={point}
+                      className="flex items-start gap-2 text-xs text-slate-300 leading-relaxed"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                      <span>{point}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              {/* Instant 6-Technology Explorer */}
+              <div className="pt-4 border-t border-white/15 space-y-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-xs font-semibold text-white flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-blue-300" />
+                    <span>
+                      {t('বিএসপিআই কাপ্তাই-এর ৬টি টেকনোলজি', '6 Official BSPI Kaptai Technologies')}
+                    </span>
                   </p>
-                  <p className="text-xs text-slate-300 mt-1">
-                    {t(
-                      'রোল, ছবি, যোগ্যতা ও উভয় শিফটের তথ্য',
-                      'Roll numbers, photos, qualifications & shift records',
-                    )}
-                  </p>
+                  <span className="text-[11px] font-mono text-blue-200 tabular-nums">
+                    {filteredTechnologies.length}/{BSPI_DEPARTMENTS.length}
+                  </span>
                 </div>
-                <div>
-                  <p className="font-semibold text-white">
-                    {t('প্রবিধান ২০২২ ও AI', 'Prob-2022 & AI')}
-                  </p>
-                  <p className="text-xs text-slate-300 mt-1">
-                    {t(
-                      'বুকলিস্ট, নোটিশ সারাংশ ও PDF সহায়তা',
-                      'Booklists, notice summaries & PDF tools',
+
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={techQuery}
+                    onChange={(e) => setTechQuery(e.target.value)}
+                    placeholder={t(
+                      'টেকনোলজি খুঁজুন (যেমন: CST, Electrical, Wood)...',
+                      'Filter technology (e.g. CST, Electrical, Wood)...',
                     )}
-                  </p>
+                    className="w-full pl-8 pr-8 py-1.5 text-xs rounded-lg bg-slate-900/70 border border-white/15 text-white placeholder:text-slate-400 focus:outline-none focus:border-blue-400"
+                  />
+                  {techQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setTechQuery('')}
+                      aria-label={t('সার্চ মুছুন', 'Clear technology filter')}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  {filteredTechnologies.map((dept) => (
+                    <div
+                      key={dept}
+                      className="px-2.5 py-1.5 rounded-lg bg-white/[0.06] border border-white/10 text-[11px] text-slate-200 truncate"
+                      title={localizeDepartment(dept, lang)}
+                    >
+                      {localizeDepartment(dept, lang)}
+                    </div>
+                  ))}
+                  {filteredTechnologies.length === 0 && (
+                    <p className="col-span-2 text-xs text-slate-400 py-1">
+                      {t(
+                        'এই নামে কোনো BSPI টেকনোলজি নেই। শুধুমাত্র ৬টি অফিশিয়াল টেকনোলজি অন্তর্ভুক্ত।',
+                        'No matching BSPI technology. Only the 6 official technologies are offered.',
+                      )}
+                    </p>
+                  )}
                 </div>
               </div>
             </div>

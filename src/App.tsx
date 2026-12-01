@@ -95,6 +95,7 @@ import { AdminPanel } from './components/AdminPanel';
 import { AssistantPanel } from './components/AssistantPanel';
 import { NotesPanel } from './components/NotesPanel';
 import { LostFoundPanel } from './components/LostFoundPanel';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAComponents';
 import {
   LanguageToggle,
   localizeDepartment,
@@ -456,6 +457,7 @@ export default function App() {
                 ? raw.full_name
                 : firebaseUser.displayName || 'BSPI Member',
             role: trustedRole,
+            status: raw.status === 'disabled' ? 'disabled' : 'active',
             department:
               parseBspiDepartmentStrict(rawDeptStr).value ?? rawDeptStr,
             shift: normalizeShift(raw.shift),
@@ -818,6 +820,7 @@ export default function App() {
                 data.role === 'admin'
                   ? data.role
                   : 'student',
+              status: data.status === 'disabled' ? 'disabled' : 'active',
               department: parseBspiDepartmentStrict(rawDept).value ?? rawDept,
               shift: normalizeShift(data.shift),
               semester: normalizeSemester(data.semester),
@@ -877,7 +880,7 @@ export default function App() {
       const existingFacultyIds = new Set(campusFaculty.map((f) => f.id));
 
       const missingStudents = directoryProfiles.filter((m) => {
-        if (m.role !== 'student') return false;
+        if (m.role !== 'student' || m.status === 'disabled') return false;
         if (
           m.uid === profile.uid ||
           m.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL
@@ -895,7 +898,7 @@ export default function App() {
       });
 
       const missingFaculty = directoryProfiles.filter((m) => {
-        if (m.role !== 'teacher') return false;
+        if (m.role !== 'teacher' || m.status === 'disabled') return false;
         if (existingFacultyIds.has(m.uid) || syncedSet.has(m.uid)) return false;
         return parseBspiDepartmentStrict(m.department).value !== null;
       });
@@ -1107,6 +1110,7 @@ export default function App() {
         uid: firebaseUser.uid,
         full_name: cleanName,
         role: 'student',
+        status: 'active',
         department: onboardDept,
         bookmarked_notices: [],
         email: cleanEmail,
@@ -1922,6 +1926,43 @@ export default function App() {
     );
   }
 
+  if (
+    profile.status === 'disabled' &&
+    profile.email.toLowerCase() !== BOOTSTRAPPED_ADMIN_EMAIL
+  ) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-xs p-6 space-y-4 text-center">
+          <div className="w-11 h-11 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center mx-auto">
+            <AlertCircle className="w-5 h-5" />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="text-lg font-bold text-slate-900">
+              {t('অ্যাকাউন্টটি সাময়িকভাবে নিষ্ক্রিয় করা হয়েছে', 'Account Temporarily Disabled')}
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+              {t(
+                'ক্যাম্পাস অ্যাডমিন এই অ্যাকাউন্টের অ্যাক্সেস সাময়িকভাবে বন্ধ রেখেছেন। পুনরায় চালুর জন্য BSPI কাপ্তাই অ্যাডমিন প্যানেলের সাথে যোগাযোগ করুন।',
+                'A campus administrator has temporarily disabled access for this account. Please contact the BSPI Kaptai administration to restore access.',
+              )}
+            </p>
+            <p className="text-xs font-mono text-slate-500 pt-1">
+              {profile.email}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleSignOut()}
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-semibold hover:bg-slate-800 transition-colors cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>{t('লগ আউট করুন', 'Sign Out')}</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const myStudentRecord = campusStudents.find((s) => s.id === profile.uid);
   const myFacultyRecord = campusFaculty.find((f) => f.id === profile.uid);
   const currentUserPhoto =
@@ -2204,6 +2245,7 @@ export default function App() {
 
         {/* Main Content Viewport */}
         <div className="flex-1 min-w-0 flex flex-col">
+          <OfflineIndicator />
           {/* Top Bar */}
           <header className="h-14 lg:h-16 bg-white/85 backdrop-blur-md border-b border-slate-200/80 px-4 sm:px-8 flex items-center justify-between gap-4 sticky top-0 z-20">
             <div className="flex items-center gap-3 min-w-0">
@@ -2225,6 +2267,7 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              <PWAInstallButton compact />
               <LanguageToggle compact />
               <button
                 type="button"
@@ -2301,7 +2344,6 @@ export default function App() {
                     lostFound={lostFound}
                     campusStudents={campusStudents}
                     campusFaculty={campusFaculty}
-                    directoryProfiles={directoryProfiles}
                     onNavigate={setActiveTab}
                     onQuickPromptAssistant={handleQuickPromptAssistant}
                     onToggleBookmark={handleToggleBookmark}
@@ -2332,12 +2374,15 @@ export default function App() {
                 {activeTab === 'teacher-panel' && trustedRole === 'teacher' && (
                   <TeacherPanel
                     profile={profile}
+                    accessToken={accessToken}
                     facultyRecord={myFacultyRecord}
                     notices={notices}
                     routines={routines}
                     campusStudents={campusStudents}
+                    campusFacultyCount={campusFaculty.length}
                     onNavigate={setActiveTab}
                     onSelectBioTarget={setSelectedBioTarget}
+                    onRefreshNotes={refreshNotesOnly}
                   />
                 )}
 

@@ -1,8 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  BookOpen,
   CalendarDays,
   Clock,
+  FileText,
+  GraduationCap,
   Image as ImageIcon,
   Megaphone,
   Plus,
@@ -25,10 +28,12 @@ import {
   handleFirestoreError,
   OperationType,
 } from '../lib/firebase';
+import { uploadStudyNote } from '../lib/api';
 import { getRoutineLiveStatus } from '../data/bspi';
 import { normalizeBspiDepartmentDisplay } from '../lib/bspiImport';
 import { compressNoticeImage } from '../lib/imageUtils';
 import {
+  FACULTY_SHIFTS,
   NOTICE_CATEGORIES,
   SEMESTERS,
   WEEKDAYS,
@@ -36,6 +41,7 @@ import {
   type CampusFacultyRecord,
   type CampusStudentRecord,
   type ClassRoutine,
+  type FacultyShiftType,
   type Notice,
   type NoticeCategory,
   type SemesterType,
@@ -54,22 +60,41 @@ import {
 
 interface TeacherPanelProps {
   profile: UserProfile;
+  accessToken?: string;
   facultyRecord?: CampusFacultyRecord;
   notices: Notice[];
   routines: ClassRoutine[];
   campusStudents: CampusStudentRecord[];
+  campusFacultyCount?: number;
   onNavigate: (tab: ActiveTab) => void;
   onSelectBioTarget?: (target: SelectedBioTarget) => void;
+  onRefreshNotes?: () => Promise<void>;
+}
+
+function fileToBase64(file: File, errorMsg: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(new Error(errorMsg));
+    reader.readAsDataURL(file);
+  });
 }
 
 export function TeacherPanel({
   profile,
+  accessToken,
   facultyRecord,
   notices,
   routines,
   campusStudents,
+  campusFacultyCount,
   onNavigate,
   onSelectBioTarget,
+  onRefreshNotes,
 }: TeacherPanelProps) {
   const { showToast } = useToast();
   const { lang, t } = useLanguage();
@@ -90,10 +115,18 @@ export function TeacherPanel({
   const [compressingNoticeImage, setCompressingNoticeImage] = useState(false);
   const [noticeCategory, setNoticeCategory] =
     useState<NoticeCategory>('Academic');
+  const [noticeTargetShift, setNoticeTargetShift] = useState<'All' | FacultyShiftType>('All');
+  const [noticeTargetSemester, setNoticeTargetSemester] = useState<'All' | SemesterType>('All');
   const [noticeUrgent, setNoticeUrgent] = useState(false);
   const [postingNotice, setPostingNotice] = useState(false);
   const [deletingNoticeId, setDeletingNoticeId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Quick academic resource (Study PDF/Note) uploader state
+  const [resourceTitle, setResourceTitle] = useState('');
+  const [resourceSubject, setResourceSubject] = useState('');
+  const [resourceFile, setResourceFile] = useState<File | null>(null);
+  const [uploadingResource, setUploadingResource] = useState(false);
 
   const normalizedTeacherDept = normalizeBspiDepartmentDisplay(
     facultyRecord?.department || profile.department,
@@ -281,13 +314,26 @@ export function TeacherPanel({
       return;
     }
 
+    const targetTags: string[] = [];
+    if (noticeTargetShift !== 'All') {
+      targetTags.push(localizeShift(noticeTargetShift, lang));
+    }
+    if (noticeTargetSemester !== 'All') {
+      targetTags.push(localizeSemester(noticeTargetSemester, lang));
+    }
+    const targetPrefix =
+      targetTags.length > 0
+        ? `[${t('প্রাপক', 'Target')}: ${localizeDepartment(normalizedTeacherDept, lang)} · ${targetTags.join(' · ')}]\n\n`
+        : '';
+    const finalNoticeContent = `${targetPrefix}${cleanContent}`.trim().slice(0, 10000);
+
     setPostingNotice(true);
     setError(null);
     try {
       try {
         await addDoc(collection(db, 'notices'), {
           title: cleanTitle,
-          content: cleanContent,
+          content: finalNoticeContent,
           ...(noticeImageUrl ? { image_url: noticeImageUrl } : {}),
           category: noticeCategory,
           is_urgent: noticeUrgent,
@@ -310,6 +356,8 @@ export function TeacherPanel({
       setNoticeContent('');
       setNoticeImageUrl('');
       setNoticeCategory('Academic');
+      setNoticeTargetShift('All');
+      setNoticeTargetSemester('All');
       setNoticeUrgent(false);
     } catch (err) {
       const msg = formatFirebaseError(err);
@@ -321,6 +369,67 @@ export function TeacherPanel({
       });
     } finally {
       setPostingNotice(false);
+    }
+  }
+
+  async function handleQuickUploadResource(e: React.FormEvent) {
+    e.preventDefault();
+    if (!accessToken || !resourceFile || !resourceTitle.trim()) return;
+    if (resourceFile.size > 15 * 1024 * 1024) {
+      const msg = t(
+        'ফাইলের সাইজ ১৫ MB বা তার কম হতে হবে।',
+        'File must be 15 MB or smaller.',
+      );
+      setError(msg);
+      showToast({
+        type: 'error',
+        title: t('ফাইলটি অনেক বড়', 'File too large'),
+        description: msg,
+      });
+      return;
+    }
+
+    setUploadingResource(true);
+    setError(null);
+    try {
+      const fileBase64 = await fileToBase64(
+        resourceFile,
+        t('নির্বাচিত ফাইলটি পড়া যায়নি।', 'Unable to read the selected file.'),
+      );
+      await uploadStudyNote(accessToken, {
+        title: resourceTitle.trim(),
+        department: normalizedTeacherDept,
+        subject: resourceSubject.trim(),
+        fileName: resourceFile.name,
+        mimeType: resourceFile.type || 'application/pdf',
+        base64Data: fileBase64,
+        uploaderName: profile.full_name,
+      });
+      setResourceTitle('');
+      setResourceSubject('');
+      setResourceFile(null);
+      await onRefreshNotes?.();
+      showToast({
+        type: 'success',
+        title: t('একাডেমিক রিসোর্স আপলোড হয়েছে', 'Academic resource uploaded'),
+        description: t(
+          'শিক্ষার্থীরা এখন PDF নোটস সেকশন থেকে এটি পড়তে পারবে।',
+          'Students can now access it in Study PDF Notes.',
+        ),
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : t('রিসোর্স আপলোড করা যায়নি।', 'Failed to upload resource.');
+      setError(msg);
+      showToast({
+        type: 'error',
+        title: t('আপলোড ব্যর্থ হয়েছে', 'Upload failed'),
+        description: msg,
+      });
+    } finally {
+      setUploadingResource(false);
     }
   }
 
@@ -397,6 +506,27 @@ export function TeacherPanel({
           >
             <Users className="w-3.5 h-3.5 text-blue-700" />
             <span>{t('শিক্ষার্থী ডিরেক্টরি', 'Student Directory')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('teacher-directory')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <GraduationCap className="w-3.5 h-3.5 text-blue-700" />
+            <span>
+              {t('শিক্ষক ডিরেক্টরি', 'Faculty Directory')}
+              {typeof campusFacultyCount === 'number'
+                ? ` (${campusFacultyCount})`
+                : ''}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('notes')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-blue-700" />
+            <span>{t('PDF নোটস', 'Study PDF Notes')}</span>
           </button>
         </div>
       </div>
@@ -639,6 +769,56 @@ export function TeacherPanel({
               </div>
             </div>
 
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="teacher-notice-shift"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  {t('লক্ষ্য শিফট (ঐচ্ছিক)', 'Target Shift (Optional)')}
+                </label>
+                <select
+                  id="teacher-notice-shift"
+                  value={noticeTargetShift}
+                  onChange={(e) =>
+                    setNoticeTargetShift(e.target.value as 'All' | FacultyShiftType)
+                  }
+                  className="w-full px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
+                >
+                  <option value="All">{t('সকল শিফট', 'All Shifts')}</option>
+                  {FACULTY_SHIFTS.map((s) => (
+                    <option key={s} value={s}>
+                      {localizeShift(s, lang)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="teacher-notice-semester"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  {t('লক্ষ্য সেমিস্টার (ঐচ্ছিক)', 'Target Semester (Optional)')}
+                </label>
+                <select
+                  id="teacher-notice-semester"
+                  value={noticeTargetSemester}
+                  onChange={(e) =>
+                    setNoticeTargetSemester(e.target.value as 'All' | SemesterType)
+                  }
+                  className="w-full px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
+                >
+                  <option value="All">{t('সকল সেমিস্টার', 'All Semesters')}</option>
+                  {SEMESTERS.map((sem) => (
+                    <option key={sem} value={sem}>
+                      {localizeSemester(sem, lang)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
             <div>
               <label
                 htmlFor="teacher-notice-body"
@@ -787,6 +967,102 @@ export function TeacherPanel({
                 ))}
               </div>
             </div>
+          )}
+
+          {/* Quick Academic Resource / Study PDF Uploader */}
+          {accessToken && (
+            <form
+              onSubmit={handleQuickUploadResource}
+              className="bg-white/95 border border-slate-200/90 rounded-xl p-5 space-y-3.5"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+                    <FileText className="w-4 h-4 text-blue-700 shrink-0" />
+                    <span>
+                      {t('দ্রুত স্টাডি PDF / নোট আপলোড করুন', 'Quick Academic Resource Upload')}
+                    </span>
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {localizeDepartment(normalizedTeacherDept, lang)} ·{' '}
+                    {t('শিক্ষার্থীদের জন্য শীট, হ্যান্ডআউট বা PDF', 'Lecture notes, sheets, or PDFs for students')}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('notes')}
+                  className="text-xs font-semibold text-blue-700 hover:text-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {t('নোট হাব', 'Notes Hub')}
+                </button>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="teacher-res-title"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    {t('রিসোর্স শিরোনাম *', 'Resource Title *')}
+                  </label>
+                  <input
+                    id="teacher-res-title"
+                    type="text"
+                    required
+                    maxLength={140}
+                    value={resourceTitle}
+                    onChange={(e) => setResourceTitle(e.target.value)}
+                    placeholder={t('যেমন: অধ্যায় ৩ ল্যাব শীট', 'e.g., Chapter 3 Lab Sheet')}
+                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="teacher-res-subject"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    {t('বিষয় / কোড', 'Subject / Code')}
+                  </label>
+                  <input
+                    id="teacher-res-subject"
+                    type="text"
+                    maxLength={100}
+                    value={resourceSubject}
+                    onChange={(e) => setResourceSubject(e.target.value)}
+                    placeholder={t('যেমন: ডাটাবেস (২৮৫৪১)', 'e.g., Database (28541)')}
+                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
+                <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-dashed border-slate-300 bg-slate-50/70 text-xs font-medium text-slate-700 hover:bg-slate-100/80 cursor-pointer min-w-0">
+                  <Upload className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                  <span className="truncate">
+                    {resourceFile
+                      ? resourceFile.name
+                      : t('PDF, TXT বা MD ফাইল বাছুন (সর্বোচ্চ ১৫ MB)', 'Choose PDF, TXT, or MD (max 15 MB)')}
+                  </span>
+                  <input
+                    type="file"
+                    accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown"
+                    onChange={(e) => setResourceFile(e.target.files?.[0] ?? null)}
+                    className="sr-only"
+                    disabled={uploadingResource}
+                  />
+                </label>
+
+                <button
+                  type="submit"
+                  disabled={uploadingResource || !resourceFile || !resourceTitle.trim()}
+                  className="px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98] transition-all"
+                >
+                  {uploadingResource
+                    ? t('আপলোড হচ্ছে...', 'Uploading...')
+                    : t('রিসোর্স শেয়ার করুন', 'Share Resource')}
+                </button>
+              </div>
+            </form>
           )}
         </section>
       </div>

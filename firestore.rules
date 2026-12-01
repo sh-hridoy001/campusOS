@@ -62,6 +62,10 @@ service cloud.firestore {
       return val is string && val in ['student', 'teacher', 'manager', 'admin'];
     }
 
+    function isValidAccountStatus(val) {
+      return val is string && val in ['active', 'disabled'];
+    }
+
     function isValidShift(val) {
       return val is string && val in ['1st Shift', '2nd Shift'];
     }
@@ -113,6 +117,7 @@ service cloud.firestore {
           'uid',
           'full_name',
           'role',
+          'status',
           'department',
           'email',
           'created_at',
@@ -123,6 +128,7 @@ service cloud.firestore {
         && isValidId(data.uid)
         && data.full_name is string && data.full_name.size() >= 1 && data.full_name.size() <= 120
         && isValidRole(data.role)
+        && (!('status' in data) || isValidAccountStatus(data.status))
         && data.department is string && data.department.size() >= 1 && data.department.size() <= 100
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
         && data.created_at is timestamp
@@ -220,6 +226,7 @@ service cloud.firestore {
         && isValidProfile(incoming())
         && incoming().uid == request.auth.uid
         && incoming().role == 'student'
+        && (!('status' in incoming()) || incoming().status == 'active')
         && incoming().created_at == request.time;
 
       allow update: if isSignedIn()
@@ -231,6 +238,7 @@ service cloud.firestore {
           (
             isAdmin()
             && !(isOwner(profileId) && incoming().role != existing().role)
+            && !(isOwner(profileId) && incoming().get('status', 'active') != existing().get('status', 'active'))
           )
           || (
             isOwner(profileId)
@@ -613,6 +621,63 @@ service cloud.firestore {
       allow delete: if isSignedIn()
         && isValidId(inviteId)
         && isAdmin();
+    }
+
+    function isValidAuditLogAction(val) {
+      return val is string && val in [
+        'role_change',
+        'user_disable',
+        'user_enable',
+        'user_delete',
+        'bulk_import_students',
+        'bulk_import_faculty',
+        'record_delete',
+        'pending_invite_create',
+        'invite_revoke',
+        'teacher_approve'
+      ];
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'action',
+          'actor_uid',
+          'actor_name',
+          'actor_email',
+          'target_label',
+          'details',
+          'created_at'
+        ])
+        && data.keys().hasOnly([
+          'action',
+          'actor_uid',
+          'actor_name',
+          'actor_email',
+          'target_label',
+          'details',
+          'created_at'
+        ])
+        && isValidAuditLogAction(data.action)
+        && isValidId(data.actor_uid)
+        && data.actor_name is string && data.actor_name.size() >= 1 && data.actor_name.size() <= 120
+        && data.actor_email is string && data.actor_email.size() >= 3 && data.actor_email.size() <= 200
+        && data.target_label is string && data.target_label.size() >= 1 && data.target_label.size() <= 200
+        && data.details is string && data.details.size() >= 1 && data.details.size() <= 500
+        && data.created_at is timestamp;
+    }
+
+    match /audit_logs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && isAdmin();
+      allow list: if isSignedIn() && isAdmin();
+
+      allow create: if isSignedIn()
+        && isValidId(logId)
+        && isAdmin()
+        && isValidAuditLog(incoming())
+        && incoming().actor_uid == request.auth.uid
+        && incoming().created_at == request.time;
+
+      allow update, delete: if false;
     }
   }
 }

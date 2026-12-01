@@ -142,6 +142,8 @@ export interface PendingRoleRecord {
   assigned_by_email?: string;
 }
 
+export type ManageUserAction = 'disable' | 'enable' | 'delete';
+
 export interface ServerDeps {
   verifyIdToken?: (token: string) => Promise<DecodedIdToken>;
   getUser?: (uid: string) => Promise<AdminUserRecord>;
@@ -150,10 +152,20 @@ export interface ServerDeps {
     uid: string,
     claims: Record<string, unknown> | null,
   ) => Promise<void>;
+  updateUserStatus?: (uid: string, disabled: boolean) => Promise<void>;
+  deleteAuthUser?: (uid: string) => Promise<void>;
   syncProfileRole?: (
     uid: string,
     role: TrustedRole,
     department?: string,
+  ) => Promise<boolean>;
+  syncProfileStatus?: (
+    uid: string,
+    status: 'active' | 'disabled',
+  ) => Promise<boolean>;
+  deleteUserRecords?: (
+    uid: string,
+    deleteDirectoryRecords: boolean,
   ) => Promise<boolean>;
   savePendingRole?: (record: PendingRoleRecord) => Promise<void>;
   consumePendingRole?: (email: string) => Promise<PendingRoleRecord | null>;
@@ -1362,6 +1374,7 @@ async function defaultEnsureUserProfile(
       uid: user.uid,
       full_name: displayName.slice(0, 120),
       role,
+      status: 'active',
       department: validDept,
       email: cleanEmail,
       bookmarked_notices: [],
@@ -1371,6 +1384,60 @@ async function defaultEnsureUserProfile(
   } catch (err) {
     console.warn(
       'Could not create/sync invited user profile:',
+      err instanceof Error ? err.message : String(err),
+    );
+    return false;
+  }
+}
+
+async function defaultSyncProfileStatus(
+  uid: string,
+  status: 'active' | 'disabled',
+): Promise<boolean> {
+  try {
+    const docRef = adminDb.collection('profiles').doc(uid);
+    const snap = await docRef.get();
+    if (!snap.exists) return false;
+    await docRef.update({ status });
+    return true;
+  } catch (err) {
+    console.warn(
+      'Could not sync Firestore profile status:',
+      err instanceof Error ? err.message : String(err),
+    );
+    return false;
+  }
+}
+
+async function defaultDeleteUserRecords(
+  uid: string,
+  deleteDirectoryRecords: boolean,
+): Promise<boolean> {
+  try {
+    await adminDb.collection('profiles').doc(uid).delete();
+    if (deleteDirectoryRecords) {
+      await adminDb
+        .collection('campus_students')
+        .doc(uid)
+        .collection('private')
+        .doc('info')
+        .delete()
+        .catch(() => undefined);
+      await adminDb
+        .collection('campus_students')
+        .doc(uid)
+        .delete()
+        .catch(() => undefined);
+      await adminDb
+        .collection('campus_faculty')
+        .doc(uid)
+        .delete()
+        .catch(() => undefined);
+    }
+    return true;
+  } catch (err) {
+    console.warn(
+      'Could not delete Firestore profile records:',
       err instanceof Error ? err.message : String(err),
     );
     return false;
@@ -1616,6 +1683,227 @@ export async function executeAdminSetRole(
 
 export const executeSetRole = executeAdminSetRole;
 
+export async function executeAdminManageUser(
+  caller: DecodedIdToken,
+  rawBody: unknown,
+  deps: Pick<
+    ServerDeps,
+    | 'getUser'
+    | 'updateUserStatus'
+    | 'deleteAuthUser'
+    | 'syncProfileStatus'
+    | 'deleteUserRecords'
+  > = {},
+): Promise<HandlerResult> {
+  if (!isAdminUser(caller)) {
+    return {
+      status: 403,
+      body: { error: 'Super Admin privileges are required.' },
+    };
+  }
+
+  const getUser = deps.getUser ?? ((uid: string) => adminAuth.getUser(uid));
+  const updateUserStatus =
+    deps.updateUserStatus ??
+    (async (uid: string, disabled: boolean) => {
+      await adminAuth.updateUser(uid, { disabled });
+    });
+  const deleteAuthUser =
+    deps.deleteAuthUser ?? ((uid: string) => adminAuth.deleteUser(uid));
+  const syncProfileStatus = deps.syncProfileStatus ?? defaultSyncProfileStatus;
+  const deleteUserRecords = deps.deleteUserRecords ?? defaultDeleteUserRecords;
+
+  const { uid, email, action, deleteDirectoryRecords } = (rawBody ?? {}) as {
+    uid?: unknown;
+    email?: unknown;
+    action?: unknown;
+    deleteDirectoryRecords?: unknown;
+  };
+
+  if (action !== 'disable' && action !== 'enable' && action !== 'delete') {
+    return {
+      status: 400,
+      body: { error: 'Action must be disable, enable, or delete.' },
+    };
+  }
+
+  const targetUid = typeof uid === 'string' ? uid.trim() : '';
+  if (!targetUid || !/^[a-zA-Z0-9_-]{1,128}$/.test(targetUid)) {
+    return {
+      status: 400,
+      body: { error: 'A valid target user UID is required.' },
+    };
+  }
+
+  const targetEmail =
+    typeof email === 'string' ? email.trim().toLowerCase() : '';
+
+  if (
+    targetUid === caller.uid ||
+    (caller.email && targetEmail && targetEmail === caller.email.toLowerCase())
+  ) {
+    return {
+      status: 403,
+      body: { error: 'Users cannot disable or delete their own account.' },
+    };
+  }
+
+  if (targetEmail === BOOTSTRAPPED_ADMIN_EMAIL) {
+    return {
+      status: 403,
+      body: {
+        error:
+          'The primary bootstrapped administrator account cannot be disabled or deleted.',
+      },
+    };
+  }
+
+  let targetUser: AdminUserRecord | null = null;
+  try {
+    targetUser = await getUser(targetUid);
+  } catch (err) {
+    const code =
+      err && typeof err === 'object' ? (err as { code?: unknown }).code : undefined;
+    const message = err instanceof Error ? err.message : String(err);
+
+    if (code === 'auth/invalid-uid') {
+      return {
+        status: 400,
+        body: { error: 'Invalid user UID format.' },
+      };
+    }
+
+    if (code === 'auth/user-not-found') {
+      if (action === 'delete') {
+        const profileDeleted = await deleteUserRecords(
+          targetUid,
+          Boolean(deleteDirectoryRecords),
+        );
+        return {
+          status: 200,
+          body: {
+            uid: targetUid,
+            action: 'delete',
+            deleted: true,
+            authDeleted: false,
+            profileDeleted,
+          },
+        };
+      }
+      return {
+        status: 404,
+        body: { error: 'Target user account was not found.' },
+      };
+    }
+
+    const isIamError =
+      message.includes('serviceusage') ||
+      message.includes('iam-admin/iam') ||
+      message.includes('PERMISSION_DENIED') ||
+      code === 'auth/internal-error';
+
+    if (!isIamError) {
+      console.warn('Unexpected user lookup failure during user management:', message);
+    }
+
+    return {
+      status: 500,
+      body: {
+        error:
+          'Failed to access Firebase Auth for user management. Grant roles/firebaseauth.admin, roles/datastore.user, and roles/serviceusage.serviceUsageConsumer to the runtime service account in Firebase IAM.',
+      },
+    };
+  }
+
+  if (targetUser.uid === caller.uid) {
+    return {
+      status: 403,
+      body: { error: 'Users cannot disable or delete their own account.' },
+    };
+  }
+
+  if ((targetUser.email || '').toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL) {
+    return {
+      status: 403,
+      body: {
+        error:
+          'The primary bootstrapped administrator account cannot be disabled or deleted.',
+      },
+    };
+  }
+
+  if (action === 'disable' || action === 'enable') {
+    const nextDisabled = action === 'disable';
+    try {
+      await updateUserStatus(targetUser.uid, nextDisabled);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return {
+        status: 500,
+        body: {
+          error:
+            msg.includes('serviceusage') ||
+            msg.includes('iam-admin/iam') ||
+            msg.includes('PERMISSION_DENIED')
+              ? 'Failed to update Firebase Auth user status. Grant roles/firebaseauth.admin and roles/serviceusage.serviceUsageConsumer in Firebase IAM.'
+              : 'Failed to update Firebase Auth user status.',
+        },
+      };
+    }
+
+    const nextStatus = nextDisabled ? 'disabled' : 'active';
+    const profileSynced = await syncProfileStatus(targetUser.uid, nextStatus);
+    return {
+      status: 200,
+      body: {
+        uid: targetUser.uid,
+        action,
+        status: nextStatus,
+        authUpdated: true,
+        profileSynced,
+      },
+    };
+  }
+
+  let authDeleted = false;
+  try {
+    await deleteAuthUser(targetUser.uid);
+    authDeleted = true;
+  } catch (err) {
+    const code =
+      err && typeof err === 'object' ? (err as { code?: unknown }).code : undefined;
+    if (code !== 'auth/user-not-found') {
+      const msg = err instanceof Error ? err.message : String(err);
+      return {
+        status: 500,
+        body: {
+          error:
+            msg.includes('serviceusage') ||
+            msg.includes('iam-admin/iam') ||
+            msg.includes('PERMISSION_DENIED')
+              ? 'Failed to delete Firebase Auth user. Grant roles/firebaseauth.admin and roles/serviceusage.serviceUsageConsumer in Firebase IAM.'
+              : 'Failed to delete Firebase Auth user.',
+        },
+      };
+    }
+  }
+
+  const profileDeleted = await deleteUserRecords(
+    targetUser.uid,
+    Boolean(deleteDirectoryRecords),
+  );
+  return {
+    status: 200,
+    body: {
+      uid: targetUser.uid,
+      action: 'delete',
+      deleted: true,
+      authDeleted,
+      profileDeleted,
+    },
+  };
+}
+
 export async function executeClaimPendingRole(
   caller: DecodedIdToken,
   deps: Pick<
@@ -1715,7 +2003,11 @@ export function createExpressApp(deps: ServerDeps = {}) {
     deps.setCustomUserClaims ??
     ((uid: string, claims: Record<string, unknown> | null) =>
       adminAuth.setCustomUserClaims(uid, claims));
+  const updateUserStatus = deps.updateUserStatus;
+  const deleteAuthUser = deps.deleteAuthUser;
   const syncProfileRole = deps.syncProfileRole ?? defaultSyncProfileRole;
+  const syncProfileStatus = deps.syncProfileStatus;
+  const deleteUserRecords = deps.deleteUserRecords;
   const savePendingRole = deps.savePendingRole ?? defaultSavePendingRole;
   const consumePendingRole =
     deps.consumePendingRole ?? defaultConsumePendingRole;
@@ -1793,6 +2085,21 @@ export function createExpressApp(deps: ServerDeps = {}) {
     requireFirebaseAuth,
     requireAdmin,
     handleSetRoleRoute,
+  );
+  app.post(
+    '/api/admin/manage-user',
+    requireFirebaseAuth,
+    requireAdmin,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const result = await executeAdminManageUser(req.authUser!, req.body, {
+        getUser,
+        updateUserStatus,
+        deleteAuthUser,
+        syncProfileStatus,
+        deleteUserRecords,
+      });
+      res.status(result.status).json(result.body);
+    },
   );
 
   app.post(

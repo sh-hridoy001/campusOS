@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildSampleCsv,
+  detectFacultyImportDuplicates,
+  detectStudentImportDuplicates,
   parseBspiDepartmentStrict,
   parseCsvMatrix,
   parseFacultyShiftStrict,
@@ -201,4 +203,146 @@ test('normalizeExtractedDepartment maps Bengali department headers and rejects s
   assert.equal(normalizeExtractedDepartment('সিভিল'), '');
   assert.equal(normalizeExtractedDepartment('Civil Technology'), '');
 });
+
+test('detectStudentImportDuplicates identifies DB roll, DB email, and intra-batch duplicates', () => {
+  const validated = validateStudentImportRecords([
+    {
+      rowNumber: 2,
+      record: {
+        full_name: 'তানভীর আহমেদ',
+        roll_number: '654321',
+        department: 'Computer Science & Technology',
+        shift: '1st Shift',
+        semester: '4th Semester',
+        contact_email: 'tanvir.654321@bspi.edu.bd',
+        phone: '01711-000111',
+      },
+    },
+    {
+      rowNumber: 3,
+      record: {
+        full_name: 'নতুন শিক্ষার্থী',
+        roll_number: '654999',
+        department: 'Computer Science & Technology',
+        shift: '1st Shift',
+        semester: '4th Semester',
+        contact_email: 'existing.student@bspi.edu.bd',
+      },
+    },
+    {
+      rowNumber: 4,
+      record: {
+        full_name: 'ডুপ্লিকেট রোল',
+        roll_number: '654999',
+        department: 'Computer Science & Technology',
+        shift: '1st Shift',
+        semester: '4th Semester',
+      },
+    },
+    {
+      rowNumber: 5,
+      record: {
+        full_name: 'সাবিনা ইয়াসমিন',
+        roll_number: '655001',
+        department: 'Electrical Technology',
+        shift: '2nd Shift',
+        semester: '6th Semester',
+        contact_email: 'sabina.new@bspi.edu.bd',
+      },
+    },
+  ]);
+
+  assert.equal(validated.invalidRows.length, 0);
+  assert.equal(validated.validRows[0].contact_email, 'tanvir.654321@bspi.edu.bd');
+  assert.equal(validated.validRows[0].phone, '01711-000111');
+
+  const dupMap = detectStudentImportDuplicates(validated.validRows, [
+    {
+      id: 'st-1',
+      roll_number: '654321',
+      department: 'Computer Science & Technology',
+      contact_email: 'tanvir.654321@bspi.edu.bd',
+    },
+    {
+      id: 'st-2',
+      roll_number: '600001',
+      department: 'Electrical Technology',
+      contact_email: 'existing.student@bspi.edu.bd',
+    },
+  ]);
+
+  assert.equal(dupMap.get(2)?.status, 'existing_db');
+  assert.equal(dupMap.get(2)?.matchedId, 'st-1');
+  assert.equal(dupMap.get(3)?.status, 'existing_db');
+  assert.equal(dupMap.get(3)?.matchedId, 'st-2');
+  assert.equal(dupMap.get(4)?.status, 'batch_duplicate');
+  assert.equal(dupMap.get(5)?.status, 'new');
+});
+
+test('detectFacultyImportDuplicates identifies DB email, phone digits, name+dept, and batch duplicates', () => {
+  const validated = validateFacultyImportRecords([
+    {
+      rowNumber: 2,
+      record: {
+        full_name: 'ইঞ্জি. মো. কামরুল হাসান',
+        designation: 'Chief Instructor',
+        department: 'Computer Science & Technology',
+        shift: '1st Shift',
+        contact_email: 'kamrul.cst@bspi.edu.bd',
+      },
+    },
+    {
+      rowNumber: 3,
+      record: {
+        full_name: 'ইঞ্জি. সাইফুল ইসলাম',
+        designation: 'Instructor',
+        department: 'Electrical Technology',
+        shift: '2nd Shift',
+        contact_phone: '+880 1711-223344',
+      },
+    },
+    {
+      rowNumber: 4,
+      record: {
+        full_name: 'ইঞ্জি. সাইফুল ইসলাম (ব্যাচ ডুপ্লিকেট)',
+        designation: 'Instructor',
+        department: 'Electrical Technology',
+        shift: '2nd Shift',
+        contact_phone: '8801711223344',
+      },
+    },
+    {
+      rowNumber: 5,
+      record: {
+        full_name: 'ইঞ্জি. নাজমুল হক',
+        designation: 'Junior Instructor',
+        department: 'Mechanical Technology',
+        shift: '1st Shift',
+      },
+    },
+  ]);
+
+  assert.equal(validated.invalidRows.length, 0);
+
+  const dupMap = detectFacultyImportDuplicates(validated.validRows, [
+    {
+      id: 'fac-1',
+      full_name: 'ইঞ্জি. কামরুল',
+      department: 'Computer Science & Technology',
+      contact_email: 'kamrul.cst@bspi.edu.bd',
+    },
+    {
+      id: 'fac-2',
+      full_name: 'অন্য শিক্ষক',
+      department: 'Electrical Technology',
+      contact_phone: '8801711223344',
+    },
+  ]);
+
+  assert.equal(dupMap.get(2)?.status, 'existing_db');
+  assert.equal(dupMap.get(3)?.status, 'existing_db');
+  assert.equal(dupMap.get(4)?.status, 'batch_duplicate');
+  assert.equal(dupMap.get(5)?.status, 'new');
+});
+
 

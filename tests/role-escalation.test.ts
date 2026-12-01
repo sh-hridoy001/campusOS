@@ -735,3 +735,157 @@ test('backend /api/admin/set-role blocks students, teachers, self-escalation, an
     );
   });
 });
+
+test('OverviewPanel excludes registered users directory and firestore.rules protects profile status', () => {
+  const overviewSource = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/components/OverviewPanel.tsx'),
+    'utf-8',
+  );
+  assert.equal(/directoryProfiles/.test(overviewSource), false);
+  assert.equal(/নিবন্ধিত BSPI সদস্যবৃন্দ/.test(overviewSource), false);
+  assert.equal(/Registered BSPI Members/.test(overviewSource), false);
+
+  const rules = fs.readFileSync(path.join(ROOT_DIR, 'firestore.rules'), 'utf-8');
+  assert.match(rules, /function isValidAccountStatus\(val\)/);
+  assert.match(rules, /incoming\(\)\.get\('status',\s*'active'\)\s*!=\s*existing\(\)\.get\('status',\s*'active'\)/);
+});
+
+test('backend /api/admin/manage-user enforces Super Admin RBAC and safe disable/enable/delete', async () => {
+  const users = new Map<string, AdminUserRecord & { disabled?: boolean }>([
+    ['student-1', { uid: 'student-1', email: 'student1@bspi.edu.bd', emailVerified: true, customClaims: {}, disabled: false }],
+    ['teacher-1', { uid: 'teacher-1', email: 'teacher1@bspi.edu.bd', emailVerified: true, customClaims: { role: 'teacher' }, disabled: false }],
+    ['manager-1', { uid: 'manager-1', email: 'manager1@bspi.edu.bd', emailVerified: true, customClaims: { role: 'manager' }, disabled: false }],
+    ['admin-claim-1', { uid: 'admin-claim-1', email: 'admin2@bspi.edu.bd', emailVerified: true, customClaims: { role: 'admin' }, disabled: false }],
+    ['boot-admin-1', { uid: 'boot-admin-1', email: BOOTSTRAPPED_ADMIN_EMAIL, emailVerified: true, customClaims: {}, disabled: false }],
+  ]);
+  const statuses = new Map<string, 'active' | 'disabled'>();
+  const deletedRecords = new Map<string, boolean>();
+
+  const tokenMap = new Map<string, DecodedIdToken>([
+    ['token-student', makeDecodedToken({ uid: 'student-1', email: 'student1@bspi.edu.bd' })],
+    ['token-manager', makeDecodedToken({ uid: 'manager-1', email: 'manager1@bspi.edu.bd', role: 'manager' })],
+    ['token-admin-claim', makeDecodedToken({ uid: 'admin-claim-1', email: 'admin2@bspi.edu.bd', role: 'admin' })],
+    ['token-boot-admin', makeDecodedToken({ uid: 'boot-admin-1', email: BOOTSTRAPPED_ADMIN_EMAIL, email_verified: true })],
+  ]);
+
+  const app = createExpressApp({
+    verifyIdToken: async (token) => {
+      const decoded = tokenMap.get(token);
+      if (!decoded) throw new Error('Invalid token');
+      return decoded;
+    },
+    getUser: async (uid) => {
+      const found = users.get(uid);
+      if (!found) {
+        const err = new Error('User not found') as Error & { code?: string };
+        err.code = 'auth/user-not-found';
+        throw err;
+      }
+      return found;
+    },
+    updateUserStatus: async (uid, disabled) => {
+      const existing = users.get(uid);
+      if (!existing) throw new Error('Missing user');
+      existing.disabled = disabled;
+    },
+    deleteAuthUser: async (uid) => {
+      users.delete(uid);
+    },
+    syncProfileStatus: async (uid, status) => {
+      statuses.set(uid, status);
+      return true;
+    },
+    deleteUserRecords: async (uid, deleteDirectoryRecords) => {
+      deletedRecords.set(uid, deleteDirectoryRecords);
+      return true;
+    },
+  });
+
+  await withServer(app, async (baseUrl) => {
+    const unauth = await fetch(`${baseUrl}/api/admin/manage-user`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid: 'student-1', action: 'disable' }),
+    });
+    assert.equal(unauth.status, 401);
+
+    const studentRes = await fetch(`${baseUrl}/api/admin/manage-user`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer token-student' },
+      body: JSON.stringify({ uid: 'teacher-1', action: 'delete' }),
+    });
+    assert.equal(studentRes.status, 403);
+
+    const managerRes = await fetch(`${baseUrl}/api/admin/manage-user`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer token-manager' },
+      body: JSON.stringify({ uid: 'student-1', action: 'disable' }),
+    });
+    assert.equal(managerRes.status, 403);
+
+    const selfDisableRes = await fetch(`${baseUrl}/api/admin/manage-user`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer token-admin-claim' },
+      body: JSON.stringify({ uid: 'admin-claim-1', action: 'disable' }),
+    });
+    assert.equal(selfDisableRes.status, 403);
+
+    const bootAdminDeleteRes = await fetch(`${baseUrl}/api/admin/manage-user`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer token-admin-claim' },
+      body: JSON.stringify({ uid: 'boot-admin-1', email: BOOTSTRAPPED_ADMIN_EMAIL, action: 'delete' }),
+    });
+    assert.equal(bootAdminDeleteRes.status, 403);
+
+    const disableRes = await fetch(`${baseUrl}/api/admin/manage-user`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer token-boot-admin' },
+      body: JSON.stringify({ uid: 'student-1', email: 'student1@bspi.edu.bd', action: 'disable' }),
+    });
+    assert.equal(disableRes.status, 200);
+    assert.equal(users.get('student-1')?.disabled, true);
+    assert.equal(statuses.get('student-1'), 'disabled');
+
+    const enableRes = await fetch(`${baseUrl}/api/admin/manage-user`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer token-boot-admin' },
+      body: JSON.stringify({ uid: 'student-1', email: 'student1@bspi.edu.bd', action: 'enable' }),
+    });
+    assert.equal(enableRes.status, 200);
+    assert.equal(users.get('student-1')?.disabled, false);
+    assert.equal(statuses.get('student-1'), 'active');
+
+    const deleteRes = await fetch(`${baseUrl}/api/admin/manage-user`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer token-boot-admin' },
+      body: JSON.stringify({
+        uid: 'student-1',
+        email: 'student1@bspi.edu.bd',
+        action: 'delete',
+        deleteDirectoryRecords: true,
+      }),
+    });
+    assert.equal(deleteRes.status, 200);
+    assert.equal(users.has('student-1'), false);
+    assert.equal(deletedRecords.get('student-1'), true);
+  });
+});
+
+test('firestore.rules enforces admin-only immutable audit_logs and AuthScreen keeps role showcase informational', () => {
+  const rules = fs.readFileSync(path.join(ROOT_DIR, 'firestore.rules'), 'utf-8');
+  assert.match(rules, /function isValidAuditLog\(data\)/);
+  assert.match(
+    rules,
+    /match \/audit_logs\/\{logId\}[\s\S]*allow get:[\s\S]*isAdmin\(\)[\s\S]*allow list:[\s\S]*isAdmin\(\)[\s\S]*allow create:[\s\S]*isAdmin\(\)[\s\S]*isValidAuditLog\(incoming\(\)\)[\s\S]*allow update, delete:\s*if false;/,
+  );
+
+  const authSource = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/components/AuthScreen.tsx'),
+    'utf-8',
+  );
+  assert.equal(/ROLE_OPTIONS/.test(authSource), false);
+  assert.match(authSource, /ROLE_SHOWCASE_PREVIEWS/);
+  assert.match(authSource, /role:\s*'student'/);
+});
+
+

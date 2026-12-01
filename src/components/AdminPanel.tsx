@@ -3,14 +3,17 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowRight,
+  BarChart3,
   Building2,
   CalendarDays,
   CheckCircle2,
   Clock,
+  Copy,
   Download,
   Eye,
   FileSpreadsheet,
   GraduationCap,
+  History,
   Image as ImageIcon,
   Lock,
   Megaphone,
@@ -25,6 +28,7 @@ import {
   Upload,
   UserCheck,
   UserCog,
+  UserX,
   Users,
   X,
 } from 'lucide-react';
@@ -32,6 +36,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  limit,
   onSnapshot,
   orderBy,
   query,
@@ -49,27 +54,33 @@ import {
 import {
   assignUserRole,
   extractSheetFromImage,
+  manageUserAccount,
   type ExtractedFacultyItem,
   type ExtractedSheetResponse,
 } from '../lib/api';
 import {
   buildSampleCsv,
+  detectFacultyImportDuplicates,
+  detectStudentImportDuplicates,
   extractBulkImportRows,
   validateBulkItemsWithDefaults,
   validateFacultyImportRecords,
   validateStudentImportRecords,
   type BulkImportDefaults,
+  type DuplicateDetectionResult,
   type ExtractedRawBulkRows,
   type ImportEntityKind,
   type ParsedImportResult,
   type ValidatedFacultyImportRow,
   type ValidatedStudentImportRow,
 } from '../lib/bspiImport';
+import { logAdminAuditEvent } from '../lib/auditLog';
 import {
   cropPortraitBoxToProfilePhoto,
   prepareSheetScanImage,
 } from '../lib/imageUtils';
 import {
+  type AppLanguage,
   localizeDepartment,
   localizeRole,
   localizeSemester,
@@ -88,6 +99,8 @@ import {
   SEMESTERS,
   SHIFTS,
   type ActiveTab,
+  type AuditLogAction,
+  type AuditLogEntry,
   type BspiDepartmentName,
   type CampusFacultyRecord,
   type CampusStudentRecord,
@@ -112,6 +125,83 @@ import {
 import { useToast } from './ToastProvider';
 
 const BOOTSTRAPPED_ADMIN_EMAIL = 'sazzadhossainhridoy961@gmail.com';
+
+const VALID_AUDIT_ACTIONS: readonly AuditLogAction[] = [
+  'role_change',
+  'user_disable',
+  'user_enable',
+  'user_delete',
+  'bulk_import_students',
+  'bulk_import_faculty',
+  'record_delete',
+  'pending_invite_create',
+  'invite_revoke',
+  'teacher_approve',
+];
+
+function formatAuditActionLabel(action: AuditLogAction, lang: AppLanguage): string {
+  switch (action) {
+    case 'role_change':
+      return lang === 'bn' ? 'রোল পরিবর্তন' : 'Role Changed';
+    case 'user_disable':
+      return lang === 'bn' ? 'ইউজার নিষ্ক্রিয়' : 'User Disabled';
+    case 'user_enable':
+      return lang === 'bn' ? 'ইউজার পুনরায় চালু' : 'User Restored';
+    case 'user_delete':
+      return lang === 'bn' ? 'ইউজার ডিলিট' : 'User Deleted';
+    case 'bulk_import_students':
+      return lang === 'bn' ? 'শিক্ষার্থী বাল্ক/ছবি ইম্পোর্ট' : 'Students Bulk Import';
+    case 'bulk_import_faculty':
+      return lang === 'bn' ? 'শিক্ষক বাল্ক/ছবি ইম্পোর্ট' : 'Faculty Bulk Import';
+    case 'record_delete':
+      return lang === 'bn' ? 'ডিরেক্টরি রেকর্ড ডিলিট' : 'Directory Record Deleted';
+    case 'pending_invite_create':
+      return lang === 'bn' ? 'রোল আমন্ত্রণ তৈরি' : 'Role Invite Created';
+    case 'invite_revoke':
+      return lang === 'bn' ? 'রোল আমন্ত্রণ বাতিল' : 'Role Invite Revoked';
+    case 'teacher_approve':
+      return lang === 'bn' ? 'শিক্ষক অনুমোদন' : 'Teacher Approved';
+    default:
+      return action;
+  }
+}
+
+function formatAuditTimestamp(iso: string, lang: AppLanguage): string {
+  try {
+    return new Intl.DateTimeFormat(lang === 'bn' ? 'bn-BD' : 'en-US', {
+      timeZone: 'Asia/Dhaka',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(iso));
+  } catch {
+    return iso.slice(0, 16);
+  }
+}
+
+function pickEditableText(
+  record: Record<string, unknown>,
+  keys: readonly string[],
+): string {
+  for (const k of keys) {
+    const val = record[k];
+    if (val !== undefined && val !== null && String(val).trim() !== '') {
+      return String(val);
+    }
+  }
+  const normalized = new Map<string, unknown>();
+  for (const [k, v] of Object.entries(record)) {
+    normalized.set(k.replace(/^\uFEFF/, '').trim().toLowerCase().replace(/[\s\-./]+/g, '_'), v);
+  }
+  for (const k of keys) {
+    const val = normalized.get(k.toLowerCase());
+    if (val !== undefined && val !== null && String(val).trim() !== '') {
+      return String(val);
+    }
+  }
+  return '';
+}
 
 interface AdminPanelProps {
   profile: UserProfile;
@@ -186,11 +276,16 @@ export function AdminPanel({
   const [roleFilterTab, setRoleFilterTab] = useState<'all' | UserRole>('all');
   const [roleSearch, setRoleSearch] = useState('');
   const [updatingRoleFor, setUpdatingRoleFor] = useState<string | null>(null);
-  const [rowSelectedRoles, setRowSelectedRoles] = useState<
-    Record<string, UserRole>
-  >({});
+  const [managingUserFor, setManagingUserFor] = useState<string | null>(null);
+  const [userActionConfirm, setUserActionConfirm] = useState<{
+    member: UserProfile;
+    mode: 'disable' | 'delete';
+    deleteDirectoryRecords: boolean;
+  } | null>(null);
   const [pendingInvites, setPendingInvites] = useState<PendingRoleInvite[]>([]);
   const [revokingInviteId, setRevokingInviteId] = useState<string | null>(null);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [loadingAuditLogs, setLoadingAuditLogs] = useState(false);
 
   useEffect(() => {
     if (!isSuperAdmin && subTab === 'roles') {
@@ -246,13 +341,58 @@ export function AdminPanel({
     return () => unsub();
   }, [isSuperAdmin]);
 
+  useEffect(() => {
+    if (!isSuperAdmin) {
+      setAuditLogs([]);
+      setLoadingAuditLogs(false);
+      return;
+    }
+    setLoadingAuditLogs(true);
+    const q = query(
+      collection(db, 'audit_logs'),
+      orderBy('created_at', 'desc'),
+      limit(40),
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const items: AuditLogEntry[] = snap.docs.map((d) => {
+          const data = d.data();
+          const rawAction = String(data.action ?? 'role_change');
+          const action: AuditLogAction = (
+            VALID_AUDIT_ACTIONS as readonly string[]
+          ).includes(rawAction)
+            ? (rawAction as AuditLogAction)
+            : 'role_change';
+          return {
+            id: d.id,
+            action,
+            actor_uid: String(data.actor_uid ?? ''),
+            actor_name: String(data.actor_name ?? ''),
+            actor_email: String(data.actor_email ?? ''),
+            target_label: String(data.target_label ?? ''),
+            details: String(data.details ?? ''),
+            created_at: timestampToIso(data.created_at),
+          };
+        });
+        setAuditLogs(items);
+        setLoadingAuditLogs(false);
+      },
+      () => {
+        setLoadingAuditLogs(false);
+      },
+    );
+    return () => unsub();
+  }, [isSuperAdmin]);
+
   // Bulk & Image Import Center state
   const [importKind, setImportKind] = useState<ImportEntityKind>('students');
   const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
   const [parsingFile, setParsingFile] = useState(false);
   const [scanningImage, setScanningImage] = useState(false);
   const [importingBatch, setImportingBatch] = useState(false);
-  const [autoSaveScannedImage, setAutoSaveScannedImage] = useState(true);
+  const [autoSaveScannedImage, setAutoSaveScannedImage] = useState(false);
+  const [skipExistingDuplicates, setSkipExistingDuplicates] = useState(false);
   const [scannedImagePreviewUrl, setScannedImagePreviewUrl] = useState<string | null>(
     null,
   );
@@ -438,6 +578,19 @@ export function AdminPanel({
     });
   }, [campusFaculty, directoryProfiles]);
 
+  const studentByUidAndEmail = useMemo(() => {
+    const byUid = new Map<string, CampusStudentRecord>();
+    const byEmail = new Map<string, CampusStudentRecord>();
+    for (const s of campusStudents) {
+      byUid.set(s.id, s);
+      const email = (s.contact_email || '').trim().toLowerCase();
+      if (email && !byEmail.has(email)) {
+        byEmail.set(email, s);
+      }
+    }
+    return { byUid, byEmail };
+  }, [campusStudents]);
+
   const filteredDirectoryProfiles = useMemo(() => {
     const q = roleSearch.trim().toLowerCase();
     return directoryProfiles
@@ -446,11 +599,24 @@ export function AdminPanel({
           return false;
         }
         if (!q) return true;
+        const matchedStudent =
+          studentByUidAndEmail.byUid.get(member.uid) ??
+          (member.email
+            ? studentByUidAndEmail.byEmail.get(member.email.toLowerCase())
+            : undefined);
+        const rollMatch = (matchedStudent?.roll_number || '')
+          .toLowerCase()
+          .includes(q);
+        const statusMatch =
+          member.status === 'disabled' &&
+          ('disabled'.includes(q) || 'নিষ্ক্রিয়'.includes(q));
         return (
           member.full_name.toLowerCase().includes(q) ||
           member.email.toLowerCase().includes(q) ||
           member.department.toLowerCase().includes(q) ||
-          member.role.toLowerCase().includes(q)
+          member.role.toLowerCase().includes(q) ||
+          rollMatch ||
+          statusMatch
         );
       })
       .sort((a, b) => {
@@ -463,7 +629,7 @@ export function AdminPanel({
         if (order[a.role] !== order[b.role]) return order[a.role] - order[b.role];
         return a.full_name.localeCompare(b.full_name);
       });
-  }, [directoryProfiles, roleFilterTab, roleSearch]);
+  }, [directoryProfiles, roleFilterTab, roleSearch, studentByUidAndEmail]);
 
   const studentEditorDefaults = useMemo<StudentEditorDefaults>(() => {
     return {
@@ -537,6 +703,15 @@ export function AdminPanel({
         }
       }
       setConfirmDeleteKey(null);
+      void logAdminAuditEvent({
+        actor: profile,
+        action: 'record_delete',
+        targetLabel: label,
+        details:
+          kind === 'students'
+            ? `Removed student directory record (${id})`
+            : `Removed faculty directory record (${id})`,
+      });
       showToast({
         type: 'info',
         title: t('তথ্য মুছে ফেলা হয়েছে', 'Record deleted'),
@@ -590,6 +765,12 @@ export function AdminPanel({
       });
       const roleName = localizeRole(res.role, lang);
       if (res.pending) {
+        void logAdminAuditEvent({
+          actor: profile,
+          action: 'pending_invite_create',
+          targetLabel: res.email || target.label || actionKey,
+          details: `Role invite: ${res.role}${res.department ? ` (${res.department})` : ''}`,
+        });
         showToast({
           type: 'info',
           title: t('প্রি-সাইনআপ রোল আমন্ত্রণ সেভ হয়েছে', 'Pre-signup role invite saved'),
@@ -599,6 +780,12 @@ export function AdminPanel({
           ),
         });
       } else {
+        void logAdminAuditEvent({
+          actor: profile,
+          action: 'role_change',
+          targetLabel: target.label || res.email || res.uid || actionKey,
+          details: `Assigned role -> ${res.role}${res.department ? ` (${res.department})` : ''}`,
+        });
         showToast({
           type: 'success',
           title: t('ইউজারের রোল আপডেট হয়েছে', 'User role updated'),
@@ -606,13 +793,6 @@ export function AdminPanel({
             `${res.email || res.uid} → ${roleName}। নতুন রোল কার্যকর হতে ওই ইউজারকে রিলোড বা পুনরায় সাইন-ইন করতে হবে।`,
             `${res.email || res.uid} → ${roleName}. Ask them to reload or sign in again to apply the new role.`,
           ),
-        });
-      }
-      if (res.uid) {
-        setRowSelectedRoles((prev) => {
-          const next = { ...prev };
-          delete next[res.uid!];
-          return next;
         });
       }
       if (!target.uid || roleTargetInput.trim() === target.uid) {
@@ -651,6 +831,186 @@ export function AdminPanel({
     }
   }
 
+  async function handleManageUserAction(
+    member: UserProfile,
+    action: 'disable' | 'enable' | 'delete',
+    deleteDirectoryRecords = false,
+  ) {
+    if (!isSuperAdmin) return;
+    if (
+      member.uid === profile.uid ||
+      member.email.toLowerCase() === profile.email.toLowerCase() ||
+      member.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL
+    ) {
+      const msg = t(
+        'সুরক্ষার কারণে নিজের অথবা মূল বুটস্ট্র্যাপড অ্যাডমিনের অ্যাকাউন্ট পরিবর্তন বা মুছে ফেলা যাবে না।',
+        'For security, your own account or the primary bootstrapped admin account cannot be disabled or deleted.',
+      );
+      setPanelError(msg);
+      showToast({
+        type: 'error',
+        title: t('অ্যাকাউন্ট সুরক্ষিত', 'Account protected'),
+        description: msg,
+      });
+      return;
+    }
+
+    setManagingUserFor(member.uid);
+    setPanelError(null);
+    try {
+      await manageUserAccount(accessToken, {
+        uid: member.uid,
+        email: member.email,
+        action,
+        deleteDirectoryRecords,
+      });
+      setUserActionConfirm(null);
+      void logAdminAuditEvent({
+        actor: profile,
+        action:
+          action === 'disable'
+            ? 'user_disable'
+            : action === 'enable'
+              ? 'user_enable'
+              : 'user_delete',
+        targetLabel: member.email || member.full_name,
+        details:
+          action === 'delete'
+            ? deleteDirectoryRecords
+              ? 'Deleted user account + directory records'
+              : 'Deleted user account'
+            : action === 'disable'
+              ? 'Disabled user account access'
+              : 'Restored user account access',
+      });
+      if (action === 'disable') {
+        showToast({
+          type: 'info',
+          title: t('ইউজার নিষ্ক্রিয় করা হয়েছে', 'User disabled'),
+          description: t(
+            `${member.full_name} (${member.email})-এর CampusOS অ্যাক্সেস সাময়িকভাবে বন্ধ করা হয়েছে।`,
+            `${member.full_name} (${member.email}) has been temporarily disabled.`,
+          ),
+        });
+      } else if (action === 'enable') {
+        showToast({
+          type: 'success',
+          title: t('ইউজার পুনরায় চালু হয়েছে', 'User restored'),
+          description: t(
+            `${member.full_name} (${member.email}) এখন আবার CampusOS ব্যবহার করতে পারবেন।`,
+            `${member.full_name} (${member.email}) can sign in to CampusOS again.`,
+          ),
+        });
+      } else {
+        showToast({
+          type: 'info',
+          title: t('ইউজার মুছে ফেলা হয়েছে', 'User deleted'),
+          description: member.email || member.full_name,
+        });
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : t('অপারেশন সম্পন্ন করা যায়নি।', 'Action failed.');
+      const isIamOrApiUnavailable =
+        msg.includes('Firebase IAM') ||
+        msg.includes('roles/firebaseauth.admin') ||
+        msg.includes('404') ||
+        msg.includes('/api');
+
+      if (isIamOrApiUnavailable) {
+        try {
+          if (action === 'disable' || action === 'enable') {
+            try {
+              await updateDoc(doc(db, 'profiles', member.uid), {
+                status: action === 'disable' ? 'disabled' : 'active',
+              });
+            } catch (firestoreErr) {
+              handleFirestoreError(
+                firestoreErr,
+                OperationType.UPDATE,
+                `profiles/${member.uid}`,
+              );
+            }
+            setUserActionConfirm(null);
+            void logAdminAuditEvent({
+              actor: profile,
+              action: action === 'disable' ? 'user_disable' : 'user_enable',
+              targetLabel: member.email || member.full_name,
+              details:
+                action === 'disable'
+                  ? 'Disabled profile status in Firestore'
+                  : 'Restored profile status in Firestore',
+            });
+            showToast({
+              type: 'info',
+              title:
+                action === 'disable'
+                  ? t('অ্যাপ অ্যাক্সেস নিষ্ক্রিয় হয়েছে (Firestore)', 'App access disabled (Firestore)')
+                  : t('অ্যাপ অ্যাক্সেস চালু হয়েছে (Firestore)', 'App access restored (Firestore)'),
+              description: t(
+                'প্রোফাইল স্ট্যাটাস Firestore-এ আপডেট হয়েছে। Firebase Auth লক সক্রিয় করতে GCP IAM পারমিশন নিশ্চিত করুন।',
+                'Updated profile status in Firestore. Grant GCP IAM permissions for Firebase Auth account locking.',
+              ),
+            });
+            return;
+          }
+
+          try {
+            await deleteDoc(doc(db, 'profiles', member.uid));
+          } catch (firestoreErr) {
+            handleFirestoreError(
+              firestoreErr,
+              OperationType.DELETE,
+              `profiles/${member.uid}`,
+            );
+          }
+          if (deleteDirectoryRecords) {
+            await deleteStudentDirectoryRecord(member.uid).catch(() => undefined);
+            await deleteDoc(doc(db, 'campus_faculty', member.uid)).catch(
+              () => undefined,
+            );
+          }
+          setUserActionConfirm(null);
+          void logAdminAuditEvent({
+            actor: profile,
+            action: 'user_delete',
+            targetLabel: member.email || member.full_name,
+            details: 'Removed profile in Firestore',
+          });
+          showToast({
+            type: 'info',
+            title: t('প্রোফাইল ডিলিট হয়েছে (Firestore)', 'Profile deleted (Firestore)'),
+            description: t(
+              `${member.email}-এর প্রোফাইল ডিলিট হয়েছে। Firebase Auth ইউজার সরাতে GCP IAM পারমিশন অথবা Firebase Console ব্যবহার করুন।`,
+              `${member.email} profile removed from Firestore. Grant GCP IAM permissions or use Firebase Console to remove the Auth record.`,
+            ),
+          });
+          return;
+        } catch (fallbackErr) {
+          const fallbackMsg = formatFirebaseError(fallbackErr);
+          setPanelError(fallbackMsg);
+          showToast({
+            type: 'error',
+            title: t('অপারেশন ব্যর্থ হয়েছে', 'Action failed'),
+            description: fallbackMsg,
+          });
+          return;
+        }
+      }
+
+      setPanelError(msg);
+      showToast({
+        type: 'error',
+        title: t('অপারেশন ব্যর্থ হয়েছে', 'Action failed'),
+        description: msg,
+      });
+    } finally {
+      setManagingUserFor(null);
+    }
+  }
+
   async function handleRevokePendingInvite(invite: PendingRoleInvite) {
     if (!isSuperAdmin) return;
     setRevokingInviteId(invite.id);
@@ -665,6 +1025,12 @@ export function AdminPanel({
           `pending_roles/${invite.id}`,
         );
       }
+      void logAdminAuditEvent({
+        actor: profile,
+        action: 'invite_revoke',
+        targetLabel: invite.email,
+        details: `Revoked ${invite.role} invite`,
+      });
       showToast({
         type: 'info',
         title: t('পেন্ডিং রোল আমন্ত্রণ বাতিল হয়েছে', 'Pending invite revoked'),
@@ -703,6 +1069,12 @@ export function AdminPanel({
           `campus_faculty/${faculty.id}`,
         );
       }
+      void logAdminAuditEvent({
+        actor: profile,
+        action: 'teacher_approve',
+        targetLabel: faculty.full_name,
+        details: `Approved teacher (${faculty.department})`,
+      });
       showToast({
         type: 'success',
         title: t('শিক্ষক হিসেবে অনুমোদিত হয়েছে', 'Teacher approved'),
@@ -805,11 +1177,13 @@ export function AdminPanel({
     studentRows = [],
     facultyRows = [],
     keepPreviewOnSuccess = false,
+    skipExisting = false,
   }: {
     targetKind: ImportEntityKind;
     studentRows?: ValidatedStudentImportRow[];
     facultyRows?: ValidatedFacultyImportRow[];
     keepPreviewOnSuccess?: boolean;
+    skipExisting?: boolean;
   }) {
     const totalCount =
       targetKind === 'students' ? studentRows.length : facultyRows.length;
@@ -821,13 +1195,21 @@ export function AdminPanel({
     try {
       let createdCount = 0;
       let updatedCount = 0;
+      let skippedCount = 0;
 
       if (targetKind === 'students') {
         const existingByRollDept = new Map<string, CampusStudentRecord>();
+        const existingByRoll = new Map<string, CampusStudentRecord>();
+        const existingByEmail = new Map<string, CampusStudentRecord>();
         for (const s of campusStudents) {
           const cleanRoll = s.roll_number.trim().toLowerCase();
           if (cleanRoll && cleanRoll !== 'নিবন্ধিত') {
             existingByRollDept.set(`${cleanRoll}::${s.department}`, s);
+            if (!existingByRoll.has(cleanRoll)) existingByRoll.set(cleanRoll, s);
+          }
+          const cleanEmail = (s.contact_email || '').trim().toLowerCase();
+          if (cleanEmail && !existingByEmail.has(cleanEmail)) {
+            existingByEmail.set(cleanEmail, s);
           }
         }
 
@@ -851,12 +1233,20 @@ export function AdminPanel({
 
         for (const row of uniqueRows) {
           const cleanRoll = row.roll_number.trim().toLowerCase();
+          const cleanEmail = (row.contact_email || '').trim().toLowerCase();
           const match =
-            cleanRoll && cleanRoll !== 'নিবন্ধিত'
-              ? existingByRollDept.get(`${cleanRoll}::${row.department}`)
-              : undefined;
+            (cleanRoll && cleanRoll !== 'নিবন্ধিত'
+              ? existingByRollDept.get(`${cleanRoll}::${row.department}`) ??
+                existingByRoll.get(cleanRoll)
+              : undefined) ??
+            (cleanEmail ? existingByEmail.get(cleanEmail) : undefined);
+
           if (match) {
-            toUpdate.push({ existing: match, row });
+            if (skipExisting) {
+              skippedCount += 1;
+            } else {
+              toUpdate.push({ existing: match, row });
+            }
           } else {
             toCreate.push(row);
           }
@@ -880,10 +1270,20 @@ export function AdminPanel({
               created_by: profile.uid,
               created_at: serverTimestamp(),
             });
-            if (studentRow.registration_number) {
+            if (
+              studentRow.registration_number ||
+              studentRow.contact_email ||
+              studentRow.phone
+            ) {
               const privateRef = doc(db, 'campus_students', ref.id, 'private', 'info');
               batch.set(privateRef, {
-                registration_number: studentRow.registration_number,
+                ...(studentRow.registration_number
+                  ? { registration_number: studentRow.registration_number }
+                  : {}),
+                ...(studentRow.contact_email
+                  ? { contact_email: studentRow.contact_email }
+                  : {}),
+                ...(studentRow.phone ? { phone: studentRow.phone } : {}),
                 created_by: profile.uid,
                 created_at: serverTimestamp(),
               });
@@ -933,8 +1333,12 @@ export function AdminPanel({
                     existing.registration_number ||
                     '',
                   contact_email:
-                    existingPriv?.contact_email ?? existing.contact_email ?? '',
-                  phone: existingPriv?.phone ?? existing.phone ?? '',
+                    row.contact_email ||
+                    existingPriv?.contact_email ||
+                    existing.contact_email ||
+                    '',
+                  phone:
+                    row.phone || existingPriv?.phone || existing.phone || '',
                   blood_group:
                     existingPriv?.blood_group ?? existing.blood_group ?? '',
                   bio: existingPriv?.bio ?? existing.bio ?? '',
@@ -946,11 +1350,19 @@ export function AdminPanel({
         }
       } else {
         const existingByNameDept = new Map<string, CampusFacultyRecord>();
+        const existingByEmail = new Map<string, CampusFacultyRecord>();
+        const existingByPhone = new Map<string, CampusFacultyRecord>();
         for (const f of campusFaculty) {
           existingByNameDept.set(
             `${f.full_name.trim().toLowerCase()}::${f.department}`,
             f,
           );
+          const email = (f.contact_email || '').trim().toLowerCase();
+          if (email && !existingByEmail.has(email)) existingByEmail.set(email, f);
+          const phoneDigits = (f.contact_phone || '').replace(/\D+/g, '');
+          if (phoneDigits.length >= 7 && !existingByPhone.has(phoneDigits)) {
+            existingByPhone.set(phoneDigits, f);
+          }
         }
 
         const dedupedFaculty = new Map<string, ValidatedFacultyImportRow>();
@@ -968,9 +1380,20 @@ export function AdminPanel({
         }> = [];
 
         for (const [key, row] of dedupedFaculty.entries()) {
-          const match = existingByNameDept.get(key);
+          const cleanEmail = (row.contact_email || '').trim().toLowerCase();
+          const phoneDigits = (row.contact_phone || '').replace(/\D+/g, '');
+          const match =
+            (cleanEmail ? existingByEmail.get(cleanEmail) : undefined) ??
+            (phoneDigits.length >= 7
+              ? existingByPhone.get(phoneDigits)
+              : undefined) ??
+            existingByNameDept.get(key);
           if (match) {
-            toUpdate.push({ existing: match, row });
+            if (skipExisting) {
+              skippedCount += 1;
+            } else {
+              toUpdate.push({ existing: match, row });
+            }
           } else {
             toCreate.push(row);
           }
@@ -1055,6 +1478,24 @@ export function AdminPanel({
           t(`${updatedCount}টি আপডেট`, `${updatedCount} updated`),
         );
       }
+      if (skippedCount > 0) {
+        detailParts.push(
+          t(`${skippedCount}টি স্কিপ`, `${skippedCount} skipped`),
+        );
+      }
+
+      void logAdminAuditEvent({
+        actor: profile,
+        action:
+          targetKind === 'students'
+            ? 'bulk_import_students'
+            : 'bulk_import_faculty',
+        targetLabel:
+          targetKind === 'students'
+            ? `Students (${createdCount + updatedCount})`
+            : `Faculty (${createdCount + updatedCount})`,
+        details: `${createdCount} created, ${updatedCount} updated, ${skippedCount} skipped`,
+      });
 
       showToast({
         type: 'success',
@@ -1062,8 +1503,8 @@ export function AdminPanel({
           ? t('ছবি স্ক্যান ও ডাটাবেস সেভ সম্পন্ন', 'Image scan & database save complete')
           : t('বাল্ক ইম্পোর্ট সফল হয়েছে', 'Bulk import complete'),
         description: t(
-          `${detailParts.join(' ও ') || `${totalCount}টি`} ${entityLabelBn} তথ্য ক্যাম্পাস ডাটাবেসে সেভ হয়েছে।`,
-          `${detailParts.join(' & ') || totalCount} ${entityLabelEn} record(s) saved to the campus database.`,
+          `${detailParts.join(' ও ') || `${totalCount}টি`} ${entityLabelBn} তথ্য প্রক্রিয়াকরণ সম্পন্ন হয়েছে।`,
+          `${detailParts.join(' & ') || totalCount} ${entityLabelEn} record(s) processed.`,
         ),
       });
 
@@ -1127,38 +1568,50 @@ export function AdminPanel({
     );
 
     if (targetKind === 'students') {
-      const items = extracted.students.map((record, idx) => ({
-        rowNumber: idx + 1,
-        record: {
-          ...record,
-          department:
-            overrides.department ||
-            (typeof record.department === 'string' && record.department.trim()
-              ? record.department
-              : resolvedDept),
-          shift:
-            overrides.shift ||
-            (typeof record.shift === 'string' && record.shift.trim()
-              ? record.shift
-              : resolvedShift),
-          semester:
-            overrides.semester ||
-            (typeof record.semester === 'string' && record.semester.trim()
-              ? record.semester
-              : resolvedSemester),
-          section:
-            resolvedSection ||
-            (typeof record.section === 'string' ? record.section : ''),
-          batch:
-            resolvedBatch ||
-            (typeof record.batch === 'string' ? record.batch : ''),
-          session:
-            overrides.session ||
-            (typeof record.session === 'string' && record.session.trim()
-              ? record.session
-              : resolvedSession),
-        },
-      }));
+      const items = extracted.students.map((record, idx) => {
+        const rec = record as Record<string, unknown>;
+        const manual =
+          rec.__manual && typeof rec.__manual === 'object'
+            ? (rec.__manual as Record<string, boolean>)
+            : {};
+        return {
+          rowNumber: idx + 1,
+          record: {
+            ...rec,
+            department: manual.department
+              ? String(rec.department ?? '')
+              : overrides.department ||
+                (typeof rec.department === 'string' && rec.department.trim()
+                  ? rec.department
+                  : resolvedDept),
+            shift: manual.shift
+              ? String(rec.shift ?? '')
+              : overrides.shift ||
+                (typeof rec.shift === 'string' && rec.shift.trim()
+                  ? rec.shift
+                  : resolvedShift),
+            semester: manual.semester
+              ? String(rec.semester ?? '')
+              : overrides.semester ||
+                (typeof rec.semester === 'string' && rec.semester.trim()
+                  ? rec.semester
+                  : resolvedSemester),
+            section: manual.section
+              ? String(rec.section ?? '')
+              : resolvedSection ||
+                (typeof rec.section === 'string' ? rec.section : ''),
+            batch: manual.batch
+              ? String(rec.batch ?? '')
+              : resolvedBatch || (typeof rec.batch === 'string' ? rec.batch : ''),
+            session: manual.session
+              ? String(rec.session ?? '')
+              : overrides.session ||
+                (typeof rec.session === 'string' && rec.session.trim()
+                  ? rec.session
+                  : resolvedSession),
+          },
+        };
+      });
       const studentResult = validateStudentImportRecords(items, [
         'full_name',
         'roll_number',
@@ -1169,32 +1622,43 @@ export function AdminPanel({
         'section',
         'batch',
         'session',
+        'contact_email',
+        'phone',
       ]);
       return { targetKind, studentResult, facultyResult: null };
     }
 
-    const items = extracted.faculty.map((record, idx) => ({
-      rowNumber: idx + 1,
-      record: {
-        ...record,
-        department:
-          overrides.department ||
-          (typeof record.department === 'string' && record.department.trim()
-            ? record.department
-            : resolvedDept),
-        shift:
-          overrides.shift ||
-          (typeof record.shift === 'string' && record.shift.trim()
-            ? record.shift
-            : resolvedShift || 'Both Shifts'),
-        is_guest_teacher:
-          typeof record.is_guest_teacher === 'boolean'
-            ? record.is_guest_teacher
-              ? 'true'
-              : 'false'
-            : record.is_guest_teacher,
-      },
-    }));
+    const items = extracted.faculty.map((record, idx) => {
+      const rec = record as unknown as Record<string, unknown>;
+      const manual =
+        rec.__manual && typeof rec.__manual === 'object'
+          ? (rec.__manual as Record<string, boolean>)
+          : {};
+      return {
+        rowNumber: idx + 1,
+        record: {
+          ...rec,
+          department: manual.department
+            ? String(rec.department ?? '')
+            : overrides.department ||
+              (typeof rec.department === 'string' && rec.department.trim()
+                ? rec.department
+                : resolvedDept),
+          shift: manual.shift
+            ? String(rec.shift ?? '')
+            : overrides.shift ||
+              (typeof rec.shift === 'string' && rec.shift.trim()
+                ? rec.shift
+                : resolvedShift || 'Both Shifts'),
+          is_guest_teacher:
+            typeof rec.is_guest_teacher === 'boolean'
+              ? rec.is_guest_teacher
+                ? 'true'
+                : 'false'
+              : rec.is_guest_teacher,
+        },
+      };
+    });
     const facultyResult = validateFacultyImportRecords(items, [
       'full_name',
       'designation',
@@ -1274,6 +1738,102 @@ export function AdminPanel({
     if (patch.session !== undefined) setImportSessionOverride(patch.session);
 
     recomputeActivePreview(nextOverrides);
+  }
+
+  function handleUpdateImportCell(
+    rowNumber: number,
+    field: string,
+    value: string | boolean,
+  ) {
+    const overrides = getCurrentOverrides();
+
+    if (rawScannedSheet) {
+      const idxToUpdate = rowNumber - 1;
+      const nextSheet: ExtractedSheetResponse =
+        importKind === 'students'
+          ? {
+              ...rawScannedSheet,
+              students: rawScannedSheet.students.map((rec, idx) => {
+                if (idx !== idxToUpdate) return rec;
+                const prevManual =
+                  rec.__manual && typeof rec.__manual === 'object'
+                    ? (rec.__manual as Record<string, boolean>)
+                    : {};
+                return {
+                  ...rec,
+                  [field]: value,
+                  __manual: { ...prevManual, [field]: true },
+                };
+              }),
+            }
+          : {
+              ...rawScannedSheet,
+              faculty: rawScannedSheet.faculty.map((rec, idx) => {
+                if (idx !== idxToUpdate) return rec;
+                const recObj = rec as unknown as Record<string, unknown>;
+                const prevManual =
+                  recObj.__manual && typeof recObj.__manual === 'object'
+                    ? (recObj.__manual as Record<string, boolean>)
+                    : {};
+                return {
+                  ...rec,
+                  [field]: value,
+                  __manual: { ...prevManual, [field]: true },
+                } as ExtractedFacultyItem;
+              }),
+            };
+      setRawScannedSheet(nextSheet);
+      recomputeActivePreview(overrides, nextSheet, null);
+      return;
+    }
+
+    if (rawBulkRows) {
+      const fieldAliasKeys: Record<string, readonly string[]> = {
+        full_name: ['name', 'student_name', 'teacher_name', 'faculty_name', 'নাম', 'শিক্ষার্থীর নাম', 'শিক্ষকের নাম'],
+        roll_number: ['roll', 'board_roll', 'roll_no', 'রোল', 'রোল নম্বর'],
+        registration_number: ['registration', 'reg_no', 'reg', 'রেজিস্ট্রেশন', 'রেজিস্ট্রেশন নম্বর'],
+        department: ['technology', 'dept', 'ডিপার্টমেন্ট', 'টেকনোলজি'],
+        shift: ['শিফট'],
+        semester: ['sem', 'সেমিস্টার'],
+        section: ['sec', 'group', 'সেকশন', 'শাখা'],
+        batch: ['batch_no', 'ব্যাচ'],
+        session: ['academic_session', 'সেশন'],
+        contact_email: ['email', 'mail', 'ইমেইল'],
+        phone: ['mobile', 'contact_phone', 'contact', 'ফোন', 'মোবাইল'],
+        contact_phone: ['phone', 'mobile', 'contact', 'ফোন', 'মোবাইল'],
+        designation: ['position', 'title', 'rank', 'পদবি'],
+        is_guest_teacher: ['guest_teacher', 'guest', 'অতিথি শিক্ষক'],
+      };
+      const nextBulk: ExtractedRawBulkRows = {
+        ...rawBulkRows,
+        items: rawBulkRows.items.map((item) => {
+          if (item.rowNumber !== rowNumber) return item;
+          const nextRec: Record<string, unknown> = { ...item.record };
+          for (const alias of fieldAliasKeys[field] ?? []) {
+            for (const existingKey of Object.keys(nextRec)) {
+              if (
+                existingKey
+                  .replace(/^\uFEFF/, '')
+                  .trim()
+                  .toLowerCase()
+                  .replace(/[\s\-./]+/g, '_') === alias.toLowerCase()
+              ) {
+                delete nextRec[existingKey];
+              }
+            }
+          }
+          nextRec[field] = value;
+          const prevManual =
+            nextRec.__manual && typeof nextRec.__manual === 'object'
+              ? (nextRec.__manual as Record<string, boolean>)
+              : {};
+          nextRec.__manual = { ...prevManual, [field]: true };
+          return { ...item, record: nextRec };
+        }),
+      };
+      setRawBulkRows(nextBulk);
+      recomputeActivePreview(overrides, null, nextBulk);
+    }
   }
 
   function handleRemovePreviewRow(rowNumber: number) {
@@ -1696,12 +2256,76 @@ export function AdminPanel({
     }
   }
 
+  const studentDuplicateMap = useMemo(() => {
+    if (!studentPreview) return new Map<number, DuplicateDetectionResult>();
+    return detectStudentImportDuplicates(studentPreview.validRows, campusStudents);
+  }, [studentPreview, campusStudents]);
+
+  const facultyDuplicateMap = useMemo(() => {
+    if (!facultyPreview) return new Map<number, DuplicateDetectionResult>();
+    return detectFacultyImportDuplicates(facultyPreview.validRows, campusFaculty);
+  }, [facultyPreview, campusFaculty]);
+
+  const activeDuplicateStats = useMemo(() => {
+    const map = importKind === 'students' ? studentDuplicateMap : facultyDuplicateMap;
+    let newCount = 0;
+    let existingDbCount = 0;
+    let batchDupCount = 0;
+    for (const entry of map.values()) {
+      if (entry.status === 'new') newCount += 1;
+      else if (entry.status === 'existing_db') existingDbCount += 1;
+      else batchDupCount += 1;
+    }
+    return { newCount, existingDbCount, batchDupCount, map };
+  }, [importKind, studentDuplicateMap, facultyDuplicateMap]);
+
+  const editableImportEntries = useMemo(() => {
+    const validByRow = new Map<
+      number,
+      ValidatedStudentImportRow | ValidatedFacultyImportRow
+    >();
+    const invalidByRow = new Map<number, string[]>();
+
+    if (importKind === 'students' && studentPreview) {
+      for (const v of studentPreview.validRows) validByRow.set(v.rowNumber, v);
+      for (const inv of studentPreview.invalidRows)
+        invalidByRow.set(inv.rowNumber, inv.errors);
+    } else if (importKind === 'faculty' && facultyPreview) {
+      for (const v of facultyPreview.validRows) validByRow.set(v.rowNumber, v);
+      for (const inv of facultyPreview.invalidRows)
+        invalidByRow.set(inv.rowNumber, inv.errors);
+    }
+
+    const rawItems: Array<{ rowNumber: number; record: Record<string, unknown> }> =
+      rawScannedSheet
+        ? (importKind === 'students'
+            ? rawScannedSheet.students
+            : (rawScannedSheet.faculty as unknown as Array<Record<string, unknown>>)
+          ).map((record, idx) => ({ rowNumber: idx + 1, record }))
+        : rawBulkRows?.items ?? [];
+
+    return rawItems.map(({ rowNumber, record }) => {
+      const valid = validByRow.get(rowNumber);
+      const errors = invalidByRow.get(rowNumber) ?? [];
+      const dup = activeDuplicateStats.map.get(rowNumber);
+      return { rowNumber, record, valid, errors, dup };
+    });
+  }, [
+    importKind,
+    studentPreview,
+    facultyPreview,
+    rawScannedSheet,
+    rawBulkRows,
+    activeDuplicateStats.map,
+  ]);
+
   async function handleCommitBulkImport() {
     if (importKind === 'students') {
       await commitValidatedImportRows({
         targetKind: 'students',
         studentRows: studentPreview?.validRows ?? [],
         keepPreviewOnSuccess: false,
+        skipExisting: skipExistingDuplicates,
       });
       return;
     }
@@ -1709,6 +2333,7 @@ export function AdminPanel({
       targetKind: 'faculty',
       facultyRows: facultyPreview?.validRows ?? [],
       keepPreviewOnSuccess: false,
+      skipExisting: skipExistingDuplicates,
     });
   }
 
@@ -1981,53 +2606,56 @@ export function AdminPanel({
 
       {/* TAB 1: CAMPUS OVERVIEW */}
       {subTab === 'overview' && (
-        <div className="grid lg:grid-cols-12 gap-6 items-start">
-          {/* 6-Technology Breakdown Table */}
-          <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm sm:text-base font-bold text-slate-900">
-                  {t('৬টি টেকনোলজি অনুযায়ী জনবল', 'Headcount across 6 Technologies')}
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {t(
-                    'সংখ্যায় ক্লিক করলে ওই টেকনোলজির তালিকা খুলবে',
-                    'Click any count to jump directly to that technology',
-                  )}
-                </p>
+        <div className="space-y-6">
+          {/* Visual Analytics Charts Row (BSPI Technologies, Roles & Shifts) */}
+          <div className="grid lg:grid-cols-12 gap-6 items-start">
+            <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+                    <BarChart3 className="w-4 h-4 text-blue-700 shrink-0" />
+                    <span>
+                      {t(
+                        'টেকনোলজি অনুযায়ী শিক্ষার্থী ও শিক্ষক অনুপাত',
+                        'Students & Faculty Distribution by Technology',
+                      )}
+                    </span>
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {t(
+                      'BSPI কাপ্তাই-এর ৬টি অফিসিয়াল টেকনোলজির তুলনামূলক চিত্র',
+                      'Proportional comparison across BSPI Kaptai’s 6 official technologies',
+                    )}
+                  </p>
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setSubTab('import')}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <span>{t('ইম্পোর্ট সেন্টার', 'Import Studio')}</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <th className="py-2.5 px-4">{t('টেকনোলজি', 'Technology')}</th>
-                    <th className="py-2.5 px-4 text-right">{t('শিক্ষার্থী', 'Students')}</th>
-                    <th className="py-2.5 px-4 text-right">{t('শিক্ষক', 'Faculty')}</th>
-                    <th className="py-2.5 px-4 text-right">{t('রুটিন', 'Routines')}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 text-xs sm:text-sm tabular-nums">
-                  {BSPI_DEPARTMENTS.map((dept) => {
+
+              <div className="space-y-3">
+                {(() => {
+                  const maxTotal = Math.max(
+                    1,
+                    ...BSPI_DEPARTMENTS.map((d) => {
+                      const r = observationStats.deptCounts.get(d);
+                      return Math.max(r?.students ?? 0, (r?.faculty ?? 0) * 5);
+                    }),
+                  );
+                  return BSPI_DEPARTMENTS.map((dept) => {
                     const row = observationStats.deptCounts.get(dept) ?? {
                       students: 0,
                       faculty: 0,
                       routines: 0,
                     };
+                    const studentPct =
+                      row.students > 0
+                        ? Math.max(4, Math.round((row.students / maxTotal) * 100))
+                        : 0;
+                    const facultyPct =
+                      row.faculty > 0
+                        ? Math.max(4, Math.round(((row.faculty * 5) / maxTotal) * 100))
+                        : 0;
                     return (
-                      <tr key={dept} className="hover:bg-slate-50/70">
-                        <td className="py-2.5 px-4 font-medium text-slate-900">
-                          {localizeDepartment(dept, lang)}
-                        </td>
-                        <td className="py-2.5 px-4 text-right">
+                      <div key={dept} className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-xs">
                           <button
                             type="button"
                             onClick={() => {
@@ -2037,122 +2665,399 @@ export function AdminPanel({
                               setStudentSectionFilter('All');
                               setSubTab('students');
                             }}
-                            className="font-semibold text-blue-700 hover:underline cursor-pointer"
+                            className="font-semibold text-slate-800 hover:text-blue-700 truncate text-left cursor-pointer"
                           >
-                            {t(`${row.students} জন`, `${row.students}`)}
+                            {localizeDepartment(dept, lang)}
                           </button>
-                        </td>
-                        <td className="py-2.5 px-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setFacultyDeptFilter(dept);
-                              setFacultyShiftFilter('All');
-                              setSubTab('faculty');
-                            }}
-                            className="font-semibold text-slate-700 hover:text-blue-700 hover:underline cursor-pointer"
-                          >
-                            {t(`${row.faculty} জন`, `${row.faculty}`)}
-                          </button>
-                        </td>
-                        <td className="py-2.5 px-4 text-right text-slate-600">
-                          {t(`${row.routines}টি`, `${row.routines}`)}
-                        </td>
-                      </tr>
+                          <span className="font-mono text-[11px] text-slate-600 tabular-nums shrink-0">
+                            {t(
+                              `${row.students} শিক্ষার্থী · ${row.faculty} শিক্ষক`,
+                              `${row.students} students · ${row.faculty} faculty`,
+                            )}
+                          </span>
+                        </div>
+                        <div className="space-y-1">
+                          <div className="h-2 w-full rounded bg-slate-100 overflow-hidden">
+                            <div
+                              className="h-full rounded bg-blue-700 transition-all duration-300"
+                              style={{ width: `${studentPct}%` }}
+                            />
+                          </div>
+                          {row.faculty > 0 && (
+                            <div className="h-1.5 w-full rounded bg-slate-100 overflow-hidden">
+                              <div
+                                className="h-full rounded bg-emerald-600 transition-all duration-300"
+                                style={{ width: `${facultyPct}%` }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      </div>
                     );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          {/* Right Column: Semester Breakdown + Quick Links */}
-          <div className="lg:col-span-5 space-y-5">
-            <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-slate-900">
-                  {t('সেমিস্টারভিত্তিক শিক্ষার্থী', 'Students by Semester')}
-                </h2>
-                <span className="text-xs text-slate-500 tabular-nums">
-                  {t('১ম – ৮ম', '1st – 8th')}
-                </span>
+                  });
+                })()}
               </div>
-              <div className="grid grid-cols-2 gap-2 text-xs tabular-nums">
-                {SEMESTERS.map((sem) => (
-                  <button
-                    key={sem}
-                    type="button"
-                    onClick={() => {
-                      setStudentDeptFilter('All');
-                      setStudentShiftFilter('All');
-                      setStudentSemesterFilter(sem);
-                      setStudentSectionFilter('All');
-                      setSubTab('students');
-                    }}
-                    className="px-3 py-2 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-blue-50/50 flex items-center justify-between transition-colors cursor-pointer"
-                  >
-                    <span className="text-slate-700 font-medium">
-                      {localizeSemester(sem, lang)}
-                    </span>
-                    <span className="font-mono font-bold text-slate-900">
-                      {observationStats.semesterCounts.get(sem) ?? 0}
-                    </span>
-                  </button>
-                ))}
+
+              <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-4 text-[11px] text-slate-600">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-xs bg-blue-700 inline-block" />
+                  {t('শিক্ষার্থী সংখ্যা', 'Students')}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-xs bg-emerald-600 inline-block" />
+                  {t('শিক্ষক সংখ্যা (আপেক্ষিক স্কেল)', 'Faculty (relative scale)')}
+                </span>
               </div>
             </section>
 
-            <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-slate-900">
-                  {t('দ্রুত মডিউল নেভিগেশন', 'Quick Navigation')}
+            {/* Right 5 Cols: Role Distribution + Shift Split */}
+            <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-5">
+              <div>
+                <h2 className="text-sm sm:text-base font-bold text-slate-900">
+                  {t('অ্যাকাউন্ট রোল ও শিফট বিভাজন', 'Role & Shift Breakdown')}
                 </h2>
-                {isSuperAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => setSubTab('roles')}
-                    className="text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
-                  >
-                    {t('রোল সেটিংস', 'Role Settings')}
-                  </button>
-                )}
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {t(
+                    'সক্রিয় ব্যবহারকারী ও ১ম / ২য় শিফট অনুপাত',
+                    'Registered accounts and 1st / 2nd Shift split',
+                  )}
+                </p>
               </div>
-              <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => onNavigate('notices')}
-                  className="p-3 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-slate-50 flex items-center gap-2 text-slate-800 cursor-pointer"
-                >
-                  <Megaphone className="w-3.5 h-3.5 text-blue-700 shrink-0" />
-                  <span>{t('নোটিশ বোর্ড', 'Notice Board')}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('routines')}
-                  className="p-3 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-slate-50 flex items-center gap-2 text-slate-800 cursor-pointer"
-                >
-                  <CalendarDays className="w-3.5 h-3.5 text-blue-700 shrink-0" />
-                  <span>{t('ক্লাস রুটিন', 'Class Routines')}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('student-directory')}
-                  className="p-3 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-slate-50 flex items-center gap-2 text-slate-800 cursor-pointer"
-                >
-                  <Users className="w-3.5 h-3.5 text-blue-700 shrink-0" />
-                  <span>{t('শিক্ষার্থী ডিরেক্টরি', 'Student Directory')}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('lost-found')}
-                  className="p-3 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-slate-50 flex items-center gap-2 text-slate-800 cursor-pointer"
-                >
-                  <PackageSearch className="w-3.5 h-3.5 text-blue-700 shrink-0" />
-                  <span>{t('হারানো ও পাওয়া', 'Lost & Found')}</span>
-                </button>
+
+              {/* Role Bars */}
+              <div className="space-y-2.5">
+                {(
+                  [
+                    {
+                      role: 'student' as const,
+                      count: observationStats.roleCounts.student,
+                      color: 'bg-blue-700',
+                    },
+                    {
+                      role: 'teacher' as const,
+                      count: observationStats.roleCounts.teacher,
+                      color: 'bg-emerald-600',
+                    },
+                    {
+                      role: 'manager' as const,
+                      count: observationStats.roleCounts.manager,
+                      color: 'bg-amber-600',
+                    },
+                    {
+                      role: 'admin' as const,
+                      count: observationStats.roleCounts.admin,
+                      color: 'bg-slate-800',
+                    },
+                  ] as const
+                ).map((item) => {
+                  const totalRoles = Math.max(1, directoryProfiles.length);
+                  const pct = Math.round((item.count / totalRoles) * 100);
+                  return (
+                    <div key={item.role} className="space-y-1">
+                      <div className="flex items-center justify-between text-xs tabular-nums">
+                        <span className="font-medium text-slate-700">
+                          {localizeRole(item.role, lang)}
+                        </span>
+                        <span className="font-mono font-semibold text-slate-900">
+                          {item.count} ({pct}%)
+                        </span>
+                      </div>
+                      <div className="h-2 w-full rounded bg-slate-100 overflow-hidden">
+                        <div
+                          className={`h-full rounded ${item.color} transition-all duration-300`}
+                          style={{ width: `${item.count > 0 ? Math.max(4, pct) : 0}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Shift Split Bar */}
+              <div className="pt-4 border-t border-slate-200 space-y-2">
+                <div className="flex items-center justify-between text-xs tabular-nums">
+                  <span className="font-semibold text-slate-800">
+                    {t('শিক্ষার্থী শিফট অনুপাত', 'Student Shift Split')}
+                  </span>
+                  <span className="font-mono text-slate-600">
+                    {t(
+                      `১ম: ${observationStats.firstShift} · ২য়: ${observationStats.secondShift}`,
+                      `1st: ${observationStats.firstShift} · 2nd: ${observationStats.secondShift}`,
+                    )}
+                  </span>
+                </div>
+                {(() => {
+                  const totalShift =
+                    observationStats.firstShift + observationStats.secondShift;
+                  const firstPct =
+                    totalShift > 0
+                      ? Math.round((observationStats.firstShift / totalShift) * 100)
+                      : 50;
+                  const secondPct = totalShift > 0 ? 100 - firstPct : 50;
+                  return (
+                    <>
+                      <div className="h-3 w-full rounded bg-slate-100 overflow-hidden flex">
+                        <div
+                          className="h-full bg-blue-700 transition-all duration-300"
+                          style={{ width: `${firstPct}%` }}
+                        />
+                        <div
+                          className="h-full bg-sky-500 transition-all duration-300"
+                          style={{ width: `${secondPct}%` }}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-600 tabular-nums">
+                        <span>
+                          {t(`১ম শিফট (${firstPct}%)`, `1st Shift (${firstPct}%)`)}
+                        </span>
+                        <span>
+                          {t(`২য় শিফট (${secondPct}%)`, `2nd Shift (${secondPct}%)`)}
+                        </span>
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
             </section>
           </div>
+
+          <div className="grid lg:grid-cols-12 gap-6 items-start">
+            {/* 6-Technology Breakdown Table */}
+            <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm sm:text-base font-bold text-slate-900">
+                    {t('৬টি টেকনোলজি অনুযায়ী জনবল', 'Headcount across 6 Technologies')}
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {t(
+                      'সংখ্যায় ক্লিক করলে ওই টেকনোলজির তালিকা খুলবে',
+                      'Click any count to jump directly to that technology',
+                    )}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('import')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <span>{t('ইম্পোর্ট সেন্টার', 'Import Studio')}</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                      <th className="py-2.5 px-4">{t('টেকনোলজি', 'Technology')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('শিক্ষার্থী', 'Students')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('শিক্ষক', 'Faculty')}</th>
+                      <th className="py-2.5 px-4 text-right">{t('রুটিন', 'Routines')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 text-xs sm:text-sm tabular-nums">
+                    {BSPI_DEPARTMENTS.map((dept) => {
+                      const row = observationStats.deptCounts.get(dept) ?? {
+                        students: 0,
+                        faculty: 0,
+                        routines: 0,
+                      };
+                      return (
+                        <tr key={dept} className="hover:bg-slate-50/70">
+                          <td className="py-2.5 px-4 font-medium text-slate-900">
+                            {localizeDepartment(dept, lang)}
+                          </td>
+                          <td className="py-2.5 px-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setStudentDeptFilter(dept);
+                                setStudentShiftFilter('All');
+                                setStudentSemesterFilter('All');
+                                setStudentSectionFilter('All');
+                                setSubTab('students');
+                              }}
+                              className="font-semibold text-blue-700 hover:underline cursor-pointer"
+                            >
+                              {t(`${row.students} জন`, `${row.students}`)}
+                            </button>
+                          </td>
+                          <td className="py-2.5 px-4 text-right">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFacultyDeptFilter(dept);
+                                setFacultyShiftFilter('All');
+                                setSubTab('faculty');
+                              }}
+                              className="font-semibold text-slate-700 hover:text-blue-700 hover:underline cursor-pointer"
+                            >
+                              {t(`${row.faculty} জন`, `${row.faculty}`)}
+                            </button>
+                          </td>
+                          <td className="py-2.5 px-4 text-right text-slate-600">
+                            {t(`${row.routines}টি`, `${row.routines}`)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            {/* Right Column: Semester Breakdown + Quick Links */}
+            <div className="lg:col-span-5 space-y-5">
+              <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-slate-900">
+                    {t('সেমিস্টারভিত্তিক শিক্ষার্থী', 'Students by Semester')}
+                  </h2>
+                  <span className="text-xs text-slate-500 tabular-nums">
+                    {t('১ম – ৮ম', '1st – 8th')}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs tabular-nums">
+                  {SEMESTERS.map((sem) => (
+                    <button
+                      key={sem}
+                      type="button"
+                      onClick={() => {
+                        setStudentDeptFilter('All');
+                        setStudentShiftFilter('All');
+                        setStudentSemesterFilter(sem);
+                        setStudentSectionFilter('All');
+                        setSubTab('students');
+                      }}
+                      className="px-3 py-2 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-blue-50/50 flex items-center justify-between transition-colors cursor-pointer"
+                    >
+                      <span className="text-slate-700 font-medium">
+                        {localizeSemester(sem, lang)}
+                      </span>
+                      <span className="font-mono font-bold text-slate-900">
+                        {observationStats.semesterCounts.get(sem) ?? 0}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-slate-900">
+                    {t('দ্রুত মডিউল নেভিগেশন', 'Quick Navigation')}
+                  </h2>
+                  {isSuperAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setSubTab('roles')}
+                      className="text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
+                    >
+                      {t('রোল সেটিংস', 'Role Settings')}
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('notices')}
+                    className="p-3 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-slate-50 flex items-center gap-2 text-slate-800 cursor-pointer"
+                  >
+                    <Megaphone className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                    <span>{t('নোটিশ বোর্ড', 'Notice Board')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('routines')}
+                    className="p-3 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-slate-50 flex items-center gap-2 text-slate-800 cursor-pointer"
+                  >
+                    <CalendarDays className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                    <span>{t('ক্লাস রুটিন', 'Class Routines')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('student-directory')}
+                    className="p-3 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-slate-50 flex items-center gap-2 text-slate-800 cursor-pointer"
+                  >
+                    <Users className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                    <span>{t('শিক্ষার্থী ডিরেক্টরি', 'Student Directory')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('lost-found')}
+                    className="p-3 rounded-lg border border-slate-200 hover:border-blue-300 hover:bg-slate-50 flex items-center gap-2 text-slate-800 cursor-pointer"
+                  >
+                    <PackageSearch className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                    <span>{t('হারানো ও পাওয়া', 'Lost & Found')}</span>
+                  </button>
+                </div>
+              </section>
+            </div>
+          </div>
+
+          {/* Admin Activity / Audit Log (Super Admin Only) */}
+          {isSuperAdmin && (
+            <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+                    <History className="w-4 h-4 text-blue-700 shrink-0" />
+                    <span>
+                      {t('অ্যাডমিন কার্যকলাপ ও অডিট লগ', 'Admin Activity & Audit Log')}
+                    </span>
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {t(
+                      'রোল পরিবর্তন, ইউজার নিয়ন্ত্রণ, বাল্ক ইম্পোর্ট ও ডিরেক্টরি ডিলিট কার্যক্রমের অপরিবর্তনীয় রেকর্ড',
+                      'Immutable audit trail of role changes, user management, bulk imports, and deletions',
+                    )}
+                  </p>
+                </div>
+                <span className="text-xs font-mono text-slate-500 tabular-nums shrink-0">
+                  {t(`${auditLogs.length}টি এন্ট্রি`, `${auditLogs.length} entries`)}
+                </span>
+              </div>
+
+              {loadingAuditLogs ? (
+                <div className="p-6 text-xs text-slate-500">
+                  {t('অডিট লগ লোড হচ্ছে...', 'Loading audit log...')}
+                </div>
+              ) : auditLogs.length === 0 ? (
+                <div className="p-6 text-xs text-slate-500">
+                  {t(
+                    'এখনো কোনো অ্যাডমিন অ্যাকশন রেকর্ড হয়নি। রোল পরিবর্তন, বাল্ক ইম্পোর্ট বা অ্যাকাউন্ট আপডেট করলে এখানে স্বয়ংক্রিয়ভাবে যুক্ত হবে।',
+                    'No admin audit events recorded yet. Role updates, bulk imports, and account actions will appear here automatically.',
+                  )}
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-200 max-h-80 overflow-y-auto">
+                  {auditLogs.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs hover:bg-slate-50/70"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="font-semibold text-slate-900 flex flex-wrap items-center gap-x-2">
+                          <span className="text-blue-800">
+                            {formatAuditActionLabel(entry.action, lang)}
+                          </span>
+                          <span aria-hidden="true" className="text-slate-300">·</span>
+                          <span className="truncate">{entry.target_label}</span>
+                        </p>
+                        <p className="text-slate-500 truncate">
+                          {entry.actor_name || entry.actor_email}
+                          {entry.details ? ` — ${entry.details}` : ''}
+                        </p>
+                      </div>
+                      <span className="font-mono text-[11px] text-slate-500 tabular-nums shrink-0">
+                        {formatAuditTimestamp(entry.created_at ?? '', lang)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
         </div>
       )}
 
@@ -2943,21 +3848,21 @@ export function AdminPanel({
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
                     {t(
-                      `নিজের এবং মূল বুটস্ট্র্যাপড অ্যাডমিনের (${BOOTSTRAPPED_ADMIN_EMAIL}) রোল পরিবর্তন সুরক্ষিত।`,
-                      `Your own account and the primary bootstrapped admin (${BOOTSTRAPPED_ADMIN_EMAIL}) are protected from role changes.`,
+                      `ড্রপডাউন থেকে রোল বেছে নিলেই সাথে সাথে সেভ হবে। নিজের ও মূল অ্যাডমিনের (${BOOTSTRAPPED_ADMIN_EMAIL}) অ্যাকাউন্ট সুরক্ষিত।`,
+                      `Selecting a role from the dropdown saves immediately. Your account and the primary admin (${BOOTSTRAPPED_ADMIN_EMAIL}) are protected.`,
                     )}
                   </p>
                 </div>
 
-                <div className="relative sm:w-64">
+                <div className="relative sm:w-72">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     value={roleSearch}
                     onChange={(e) => setRoleSearch(e.target.value)}
                     placeholder={t(
-                      'নাম, ইমেইল বা ডিপার্টমেন্ট...',
-                      'Name, email, or department...',
+                      'নাম, ইমেইল, রোল নম্বর বা টেকনোলজি...',
+                      'Search name, email, roll, or tech...',
                     )}
                     className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
                   />
@@ -2975,17 +3880,10 @@ export function AdminPanel({
                       ),
                     },
                     {
-                      id: 'admin',
+                      id: 'student',
                       label: t(
-                        `অ্যাডমিন (${observationStats.roleCounts.admin})`,
-                        `Admin (${observationStats.roleCounts.admin})`,
-                      ),
-                    },
-                    {
-                      id: 'manager',
-                      label: t(
-                        `ম্যানেজার (${observationStats.roleCounts.manager})`,
-                        `Manager (${observationStats.roleCounts.manager})`,
+                        `শিক্ষার্থী (${observationStats.roleCounts.student})`,
+                        `Student (${observationStats.roleCounts.student})`,
                       ),
                     },
                     {
@@ -2996,10 +3894,17 @@ export function AdminPanel({
                       ),
                     },
                     {
-                      id: 'student',
+                      id: 'manager',
                       label: t(
-                        `শিক্ষার্থী (${observationStats.roleCounts.student})`,
-                        `Student (${observationStats.roleCounts.student})`,
+                        `ম্যানেজার (${observationStats.roleCounts.manager})`,
+                        `Manager (${observationStats.roleCounts.manager})`,
+                      ),
+                    },
+                    {
+                      id: 'admin',
+                      label: t(
+                        `অ্যাডমিন (${observationStats.roleCounts.admin})`,
+                        `Admin (${observationStats.roleCounts.admin})`,
                       ),
                     },
                   ] as const
@@ -3025,7 +3930,7 @@ export function AdminPanel({
                 <p>
                   {roleFilterTab !== 'all' && roleSearch.trim()
                     ? t(
-                        'নির্বাচিত রোল ফিল্টারে এই নামে বা ইমেইলে কোনো নিবন্ধিত ব্যবহারকারী পাওয়া যায়নি।',
+                        'নির্বাচিত রোল ফিল্টারে এই নামে, ইমেইলে বা রোল নম্বরে কোনো ব্যবহারকারী পাওয়া যায়নি।',
                         'No registered user matched this search within the selected role filter.',
                       )
                     : t(
@@ -3054,21 +3959,21 @@ export function AdminPanel({
                 )}
               </div>
             ) : (
-              <div className="overflow-x-auto max-h-[520px]">
+              <div className="overflow-x-auto max-h-[540px]">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                       <th className="py-2.5 px-4">
-                        {t('ব্যবহারকারী ও ইমেইল', 'User & Email')}
+                        {t('ব্যবহারকারী, ইমেইল ও রোল', 'User, Email & Roll')}
                       </th>
                       <th className="py-2.5 px-4">
                         {t('টেকনোলজি ও শিফট', 'Technology & Shift')}
                       </th>
                       <th className="py-2.5 px-4">
-                        {t('বর্তমান রোল', 'Current Role')}
+                        {t('বর্তমান রোল ও অবস্থা', 'Role & Status')}
                       </th>
                       <th className="py-2.5 px-4 text-right">
-                        {t('রোল পরিবর্তন', 'Change Role')}
+                        {t('দ্রুত রোল ও নিয়ন্ত্রণ', 'Quick Role & Actions')}
                       </th>
                     </tr>
                   </thead>
@@ -3078,12 +3983,27 @@ export function AdminPanel({
                       const isBootAdmin =
                         member.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL;
                       const locked = isSelf || isBootAdmin;
-                      const selectedRole =
-                        rowSelectedRoles[member.uid] ?? member.role;
-                      const isBusy = updatingRoleFor === member.uid;
+                      const isBusy =
+                        updatingRoleFor === member.uid ||
+                        managingUserFor === member.uid;
+                      const isDisabled = member.status === 'disabled';
+                      const matchedStudent =
+                        studentByUidAndEmail.byUid.get(member.uid) ??
+                        (member.email
+                          ? studentByUidAndEmail.byEmail.get(
+                              member.email.toLowerCase(),
+                            )
+                          : undefined);
 
                       return (
-                        <tr key={member.uid} className="hover:bg-slate-50/70">
+                        <tr
+                          key={member.uid}
+                          className={
+                            isDisabled
+                              ? 'bg-amber-50/35 hover:bg-amber-50/55'
+                              : 'hover:bg-slate-50/70'
+                          }
+                        >
                           <td className="py-3 px-4">
                             <p className="font-semibold text-slate-900">
                               {member.full_name}
@@ -3091,6 +4011,9 @@ export function AdminPanel({
                             </p>
                             <p className="font-mono text-[11px] text-slate-500 mt-0.5">
                               {member.email}
+                              {matchedStudent?.roll_number
+                                ? ` · ${t('রোল', 'Roll')}: ${matchedStudent.roll_number}`
+                                : ''}
                             </p>
                           </td>
                           <td className="py-3 px-4 text-slate-600">
@@ -3102,8 +4025,19 @@ export function AdminPanel({
                               </span>
                             )}
                           </td>
-                          <td className="py-3 px-4 font-semibold text-slate-800 whitespace-nowrap">
-                            {localizeRole(member.role, lang)}
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <span className="font-semibold text-slate-800">
+                              {localizeRole(member.role, lang)}
+                            </span>
+                            {isDisabled ? (
+                              <span className="block text-[11px] font-semibold text-amber-700 mt-0.5">
+                                {t('নিষ্ক্রিয় (Disabled)', 'Disabled')}
+                              </span>
+                            ) : (
+                              <span className="block text-[11px] text-emerald-700 mt-0.5">
+                                {t('সক্রিয়', 'Active')}
+                              </span>
+                            )}
                           </td>
                           <td className="py-3 px-4 text-right whitespace-nowrap">
                             {locked ? (
@@ -3114,18 +4048,30 @@ export function AdminPanel({
                                 </span>
                               </span>
                             ) : (
-                              <div className="inline-flex items-center gap-2">
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                {isBusy && (
+                                  <span className="text-[11px] font-medium text-blue-700 mr-1">
+                                    {t('সেভ হচ্ছে...', 'Saving...')}
+                                  </span>
+                                )}
                                 <select
                                   aria-label={`${member.full_name} ${t('রোল', 'role')}`}
-                                  value={selectedRole}
+                                  value={member.role}
                                   disabled={locked || isBusy}
-                                  onChange={(e) =>
-                                    setRowSelectedRoles((prev) => ({
-                                      ...prev,
-                                      [member.uid]: e.target.value as UserRole,
-                                    }))
-                                  }
-                                  className="px-2.5 py-1.5 text-xs font-medium border border-slate-300 rounded-lg bg-white"
+                                  onChange={(e) => {
+                                    const nextRole = e.target.value as UserRole;
+                                    if (nextRole !== member.role) {
+                                      void handleAssignRole(
+                                        {
+                                          uid: member.uid,
+                                          email: member.email,
+                                          label: member.full_name,
+                                        },
+                                        nextRole,
+                                      );
+                                    }
+                                  }}
+                                  className="px-2.5 py-1.5 text-xs font-medium border border-slate-300 rounded-lg bg-white disabled:opacity-50"
                                 >
                                   <option value="student">
                                     {localizeRole('student', lang)}
@@ -3140,26 +4086,54 @@ export function AdminPanel({
                                     {localizeRole('admin', lang)}
                                   </option>
                                 </select>
+
+                                {isDisabled ? (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      void handleManageUserAction(member, 'enable')
+                                    }
+                                    title={t('অ্যাকাউন্ট পুনরায় চালু করুন', 'Restore user account')}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-semibold hover:bg-emerald-100 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                    <span>{t('চালু করুন', 'Restore')}</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      setUserActionConfirm({
+                                        member,
+                                        mode: 'disable',
+                                        deleteDirectoryRecords: false,
+                                      })
+                                    }
+                                    title={t('অ্যাকাউন্ট নিষ্ক্রিয় / আর্কাইভ করুন', 'Disable / archive user')}
+                                    aria-label={t('অ্যাকাউন্ট নিষ্ক্রিয় করুন', 'Disable user')}
+                                    className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-amber-700 hover:border-amber-200 hover:bg-amber-50 disabled:opacity-50 cursor-pointer"
+                                  >
+                                    <UserX className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+
                                 <button
                                   type="button"
-                                  disabled={
-                                    locked || isBusy || selectedRole === member.role
-                                  }
+                                  disabled={isBusy}
                                   onClick={() =>
-                                    void handleAssignRole(
-                                      {
-                                        uid: member.uid,
-                                        email: member.email,
-                                        label: member.full_name,
-                                      },
-                                      selectedRole,
-                                    )
+                                    setUserActionConfirm({
+                                      member,
+                                      mode: 'delete',
+                                      deleteDirectoryRecords: false,
+                                    })
                                   }
-                                  className="px-3 py-1.5 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                                  title={t('ইউজার ডিলিট করুন', 'Delete user')}
+                                  aria-label={t('ইউজার ডিলিট করুন', 'Delete user')}
+                                  className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-red-700 hover:border-red-200 hover:bg-red-50 disabled:opacity-50 cursor-pointer"
                                 >
-                                  {isBusy
-                                    ? t('আপডেট হচ্ছে...', 'Updating...')
-                                    : t('রোল সেভ', 'Save Role')}
+                                  <Trash2 className="w-3.5 h-3.5" />
                                 </button>
                               </div>
                             )}
@@ -3172,6 +4146,143 @@ export function AdminPanel({
               </div>
             )}
           </section>
+
+          {/* Safe User Disable / Delete Confirmation Modal */}
+          {userActionConfirm && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+            >
+              <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-xl p-5 sm:p-6 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                        userActionConfirm.mode === 'delete'
+                          ? 'bg-red-50 text-red-700 border border-red-200'
+                          : 'bg-amber-50 text-amber-700 border border-amber-200'
+                      }`}
+                    >
+                      {userActionConfirm.mode === 'delete' ? (
+                        <AlertTriangle className="w-4 h-4" />
+                      ) : (
+                        <UserX className="w-4 h-4" />
+                      )}
+                    </div>
+                    <div>
+                      <h4 className="text-sm sm:text-base font-bold text-slate-900">
+                        {userActionConfirm.mode === 'delete'
+                          ? t('ইউজার স্থায়ীভাবে ডিলিট করবেন?', 'Delete User Account?')
+                          : t('ইউজার সাময়িকভাবে নিষ্ক্রিয় করবেন?', 'Disable User Account?')}
+                      </h4>
+                      <p className="text-xs text-slate-500">
+                        {userActionConfirm.member.full_name} ·{' '}
+                        <span className="font-mono">{userActionConfirm.member.email}</span>
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setUserActionConfirm(null)}
+                    disabled={managingUserFor !== null}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    aria-label={t('বন্ধ করুন', 'Close')}
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  {userActionConfirm.mode === 'delete'
+                    ? t(
+                        'স্থায়ীভাবে ডিলিট করলে এই ইউজারের অ্যাকাউন্ট ও প্রোফাইল মুছে যাবে। আপনি চাইলে ডিলিট করার বদলে সাময়িকভাবে নিষ্ক্রিয় (Disable) করে রাখতে পারেন যাতে পরবর্তীতে আবার চালু করা যায়।',
+                        'Permanent deletion removes this user’s login account and profile. If you only want to pause access reversibly, disable the account instead.',
+                      )
+                    : t(
+                        'নিষ্ক্রিয় করলে ইউজার CampusOS-এ প্রবেশ করতে পারবেন না, তবে তার একাডেমিক রেকর্ড ও প্রোফাইল সংরক্ষিত থাকবে এবং যেকোনো সময় পুনরায় চালু করা যাবে।',
+                        'Disabling blocks access to CampusOS while preserving their records so you can restore access anytime.',
+                      )}
+                </p>
+
+                {userActionConfirm.mode === 'delete' && (
+                  <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={userActionConfirm.deleteDirectoryRecords}
+                      onChange={(e) =>
+                        setUserActionConfirm((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                deleteDirectoryRecords: e.target.checked,
+                              }
+                            : null,
+                        )
+                      }
+                      className="mt-0.5 w-4 h-4 rounded border-slate-300 text-red-600"
+                    />
+                    <span>
+                      {t(
+                        'ডিরেক্টরি থেকে সংশ্লিষ্ট শিক্ষার্থী বা শিক্ষকের বায়োডাটা রেকর্ডও মুছে ফেলুন (ঐচ্ছিক)',
+                        'Also delete linked Student/Faculty directory bio-data record (optional)',
+                      )}
+                    </span>
+                  </label>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-200">
+                  <button
+                    type="button"
+                    disabled={managingUserFor !== null}
+                    onClick={() => setUserActionConfirm(null)}
+                    className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    {t('বাতিল', 'Cancel')}
+                  </button>
+
+                  {userActionConfirm.mode === 'delete' && (
+                    <button
+                      type="button"
+                      disabled={managingUserFor !== null}
+                      onClick={() =>
+                        void handleManageUserAction(
+                          userActionConfirm.member,
+                          'disable',
+                        )
+                      }
+                      className="px-3.5 py-2 rounded-lg border border-amber-300 bg-amber-50 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                    >
+                      {t('বদলে নিষ্ক্রিয় করুন', 'Disable Instead')}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={managingUserFor !== null}
+                    onClick={() =>
+                      void handleManageUserAction(
+                        userActionConfirm.member,
+                        userActionConfirm.mode,
+                        userActionConfirm.deleteDirectoryRecords,
+                      )
+                    }
+                    className={`px-4 py-2 rounded-lg text-xs font-semibold text-white disabled:opacity-50 cursor-pointer whitespace-nowrap ${
+                      userActionConfirm.mode === 'delete'
+                        ? 'bg-red-700 hover:bg-red-800'
+                        : 'bg-amber-700 hover:bg-amber-800'
+                    }`}
+                  >
+                    {managingUserFor === userActionConfirm.member.uid
+                      ? t('প্রসেস হচ্ছে...', 'Processing...')
+                      : userActionConfirm.mode === 'delete'
+                        ? t('নিশ্চিত ডিলিট করুন', 'Confirm Delete')
+                        : t('নিশ্চিত নিষ্ক্রিয় করুন', 'Confirm Disable')}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -3730,290 +4841,721 @@ export function AdminPanel({
             )}
           </section>
 
-          {/* Preview Section */}
+          {/* Editable Preview, Validation & Duplicate Detection Section */}
           {activePreview && (
             <section className="space-y-4">
-              <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="space-y-1 tabular-nums">
-                  <p className="text-sm font-bold text-slate-900">
-                    {t(
-                      `প্রিভিউ ফলাফল — মোট ${activePreview.totalRows}টি সারি`,
-                      `Preview Result — ${activePreview.totalRows} total rows`,
-                    )}
-                  </p>
-                  <p className="text-xs text-slate-600 flex flex-wrap items-center gap-3">
-                    <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
+              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1.5 tabular-nums">
+                    <p className="text-sm font-bold text-slate-900">
                       {t(
-                        `সঠিক সারি: ${activePreview.validRows.length}টি`,
-                        `Valid rows: ${activePreview.validRows.length}`,
+                        `প্রিভিউ ও যাচাই ফলাফল — মোট ${activePreview.totalRows}টি সারি`,
+                        `Preview & Validation — ${activePreview.totalRows} total rows`,
                       )}
-                    </span>
-                    {activePreview.invalidRows.length > 0 && (
-                      <span className="inline-flex items-center gap-1 text-amber-700 font-semibold">
-                        <AlertTriangle className="w-3.5 h-3.5" />
+                    </p>
+                    <p className="text-xs text-slate-600 flex flex-wrap items-center gap-x-4 gap-y-1">
+                      <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
                         {t(
-                          `সতর্কতা/ত্রুটি: ${activePreview.invalidRows.length}টি`,
-                          `Warnings/Errors: ${activePreview.invalidRows.length}`,
+                          `নতুন রেকর্ড: ${activeDuplicateStats.newCount}টি`,
+                          `New: ${activeDuplicateStats.newCount}`,
                         )}
                       </span>
-                    )}
-                  </p>
+                      {activeDuplicateStats.existingDbCount > 0 && (
+                        <span className="inline-flex items-center gap-1 text-blue-700 font-semibold">
+                          <Copy className="w-3.5 h-3.5" />
+                          {t(
+                            `ডাটাবেসে আগেই আছে: ${activeDuplicateStats.existingDbCount}টি`,
+                            `Existing in DB: ${activeDuplicateStats.existingDbCount}`,
+                          )}
+                        </span>
+                      )}
+                      {activeDuplicateStats.batchDupCount > 0 && (
+                        <span className="inline-flex items-center gap-1 text-amber-700 font-semibold">
+                          <AlertTriangle className="w-3.5 h-3.5" />
+                          {t(
+                            `ফাইলে ডুপ্লিকেট: ${activeDuplicateStats.batchDupCount}টি`,
+                            `In-file duplicates: ${activeDuplicateStats.batchDupCount}`,
+                          )}
+                        </span>
+                      )}
+                      {activePreview.invalidRows.length > 0 && (
+                        <span className="inline-flex items-center gap-1 text-red-700 font-semibold">
+                          <AlertCircle className="w-3.5 h-3.5" />
+                          {t(
+                            `সংশোধন প্রয়োজন: ${activePreview.invalidRows.length}টি`,
+                            `Needs fix: ${activePreview.invalidRows.length}`,
+                          )}
+                        </span>
+                      )}
+                    </p>
+                  </div>
+
+                  {autoSavedSummary ? (
+                    <div className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+                      <span>
+                        {t('ডাটাবেসে সংরক্ষিত হয়েছে', 'Saved to Database')}
+                      </span>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={
+                        activePreview.validRows.length === 0 ||
+                        importingBatch ||
+                        (skipExistingDuplicates && activeDuplicateStats.newCount === 0)
+                      }
+                      onClick={() => void handleCommitBulkImport()}
+                      className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-blue-700 text-white text-xs sm:text-sm font-semibold hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>
+                        {importingBatch
+                          ? t('ডাটাবেসে সেভ হচ্ছে...', 'Saving to Database...')
+                          : skipExistingDuplicates
+                            ? t(
+                                `${activeDuplicateStats.newCount}টি নতুন রেকর্ড ইম্পোর্ট করুন`,
+                                `Import ${activeDuplicateStats.newCount} New Records`,
+                              )
+                            : t(
+                                `${activePreview.validRows.length}টি সঠিক রেকর্ড ইম্পোর্ট করুন`,
+                                `Import ${activePreview.validRows.length} Valid Records`,
+                              )}
+                      </span>
+                    </button>
+                  )}
                 </div>
 
-                {autoSavedSummary ? (
-                  <div className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+                {!autoSavedSummary && activeDuplicateStats.existingDbCount > 0 && (
+                  <label className="flex items-center gap-2.5 pt-3 border-t border-slate-200 text-xs font-medium text-slate-700 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={skipExistingDuplicates}
+                      onChange={(e) => setSkipExistingDuplicates(e.target.checked)}
+                      className="w-4 h-4 rounded border-slate-300 text-blue-700"
+                    />
                     <span>
-                      {t('ডাটাবেসে সংরক্ষিত হয়েছে', 'Saved to Database')}
+                      {t(
+                        `ডাটাবেসে আগেই থাকা ${activeDuplicateStats.existingDbCount}টি রেকর্ড আপডেট না করে স্কিপ করুন (শুধু নতুন রেকর্ড যোগ হবে)`,
+                        `Skip ${activeDuplicateStats.existingDbCount} record(s) already in database (insert new records only)`,
+                      )}
                     </span>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={activePreview.validRows.length === 0 || importingBatch}
-                    onClick={() => void handleCommitBulkImport()}
-                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-blue-700 text-white text-xs sm:text-sm font-semibold hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>
-                      {importingBatch
-                        ? t('ডাটাবেসে সেভ হচ্ছে...', 'Saving to Database...')
-                        : t(
-                            `${activePreview.validRows.length}টি সঠিক রেকর্ড ইম্পোর্ট করুন`,
-                            `Import ${activePreview.validRows.length} Valid Records`,
-                          )}
-                    </span>
-                  </button>
+                  </label>
                 )}
               </div>
 
-              {activePreview.invalidRows.length > 0 && (
-                <div className="bg-amber-50/80 border border-amber-200 rounded-xl overflow-hidden">
-                  <div className="px-5 py-3 border-b border-amber-200 flex items-center gap-2 text-xs font-bold text-amber-900">
-                    <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
-                    <span>
-                      {t(
-                        'নিচের সারিগুলোতে কিছু তথ্য অনুপস্থিত/ত্রুটিপূর্ণ (ওপরের শিফট/সেমিস্টার/ডিপার্টমেন্ট অপশন থেকে ঠিক করলে এগুলোও সেভ হবে):',
-                        'Some fields are missing or invalid in the rows below (adjust Technology/Shift/Semester above to fix them):',
-                      )}
-                    </span>
-                  </div>
-                  <div className="divide-y divide-amber-200/70 max-h-60 overflow-y-auto">
-                    {activePreview.invalidRows.map((errRow) => (
-                      <div
-                        key={`${errRow.rowNumber}-${errRow.rawSummary}`}
-                        className="px-5 py-3 text-xs space-y-1 flex items-start justify-between gap-3"
-                      >
-                        <div className="min-w-0">
-                          <p className="font-semibold text-amber-950 tabular-nums">
-                            {t(`সারি #${errRow.rowNumber}:`, `Row #${errRow.rowNumber}:`)}{' '}
-                            {errRow.rawSummary}
-                          </p>
-                          <p className="text-amber-800">
-                            {t('কারণ:', 'Reason:')} {errRow.errors.join(' · ')}
-                          </p>
-                        </div>
-                        {(rawScannedSheet || rawBulkRows) && !autoSavedSummary && (
-                          <button
-                            type="button"
-                            onClick={() => handleRemovePreviewRow(errRow.rowNumber)}
-                            aria-label={t('সারি বাদ দিন', 'Remove row')}
-                            className="p-1 rounded border border-amber-300 bg-white text-amber-800 hover:bg-amber-100 shrink-0 cursor-pointer"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {activePreview.validRows.length > 0 && (
+              {editableImportEntries.length > 0 && (
                 <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-                  <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-bold text-slate-900">
-                      {autoSavedSummary
-                        ? t(
-                            'ডাটাবেসে সেভ হওয়া তথ্যের তালিকা',
-                            'Records Saved to Database',
-                          )
-                        : t(
-                            'ইম্পোর্টের জন্য প্রস্তুত প্রিভিউ টেবিল',
-                            'Preview Table Ready for Import',
+                  <div className="px-5 py-3.5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">
+                        {autoSavedSummary
+                          ? t(
+                              'ডাটাবেসে সেভ হওয়া তথ্যের তালিকা',
+                              'Records Saved to Database',
+                            )
+                          : t(
+                              'সরাসরি এডিটযোগ্য প্রিভিউ টেবিল',
+                              'Inline-Editable Preview Table',
+                            )}
+                      </h3>
+                      {!autoSavedSummary && (
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          {t(
+                            'যেকোনো নাম, রোল, ডিপার্টমেন্ট, শিফট বা ইমেইল সেভ করার আগে এখানেই সরাসরি পরিবর্তন করুন।',
+                            'Fix any misread name, roll, department, shift, semester, or email directly in the cells before importing.',
                           )}
-                    </h3>
-                    <span className="text-xs text-slate-500 tabular-nums">
+                        </p>
+                      )}
+                    </div>
+                    <span className="text-xs text-slate-500 tabular-nums shrink-0">
                       {t(
-                        `প্রথম ${Math.min(100, activePreview.validRows.length)}টি দেখানো হচ্ছে`,
-                        `Showing first ${Math.min(100, activePreview.validRows.length)}`,
+                        `প্রথম ${Math.min(100, editableImportEntries.length)}টি সারি`,
+                        `First ${Math.min(100, editableImportEntries.length)} rows`,
                       )}
                     </span>
                   </div>
 
-                  {importKind === 'students' && studentPreview ? (
-                    <div className="overflow-x-auto max-h-96">
-                      <table className="w-full text-left border-collapse">
+                  {importKind === 'students' ? (
+                    <div className="overflow-x-auto max-h-[540px]">
+                      <table className="w-full text-left border-collapse min-w-[1040px]">
                         <thead>
                           <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                            <th className="py-2.5 px-4">{t('সারি', 'Row')}</th>
-                            <th className="py-2.5 px-4">{t('নাম', 'Name')}</th>
-                            <th className="py-2.5 px-4">{t('রোল', 'Roll')}</th>
-                            <th className="py-2.5 px-4">
-                              {t('রেজিস্ট্রেশন', 'Registration')}
-                            </th>
-                            <th className="py-2.5 px-4">
-                              {t('টেকনোলজি', 'Technology')}
-                            </th>
-                            <th className="py-2.5 px-4">{t('শিফট', 'Shift')}</th>
-                            <th className="py-2.5 px-4">
-                              {t('সেমিস্টার', 'Semester')}
-                            </th>
-                            <th className="py-2.5 px-4">
-                              {t('সেকশন · সেশন', 'Section · Session')}
-                            </th>
-                            {(rawScannedSheet || rawBulkRows) && !autoSavedSummary && (
-                              <th className="py-2.5 px-3 text-right">
-                                {t('বাদ', 'Drop')}
-                              </th>
+                            <th className="py-2.5 px-3">{t('সারি ও অবস্থা', 'Row & Status')}</th>
+                            <th className="py-2.5 px-3">{t('নাম *', 'Name *')}</th>
+                            <th className="py-2.5 px-3">{t('বোর্ড রোল *', 'Board Roll *')}</th>
+                            <th className="py-2.5 px-3">{t('টেকনোলজি *', 'Technology *')}</th>
+                            <th className="py-2.5 px-3">{t('শিফট *', 'Shift *')}</th>
+                            <th className="py-2.5 px-3">{t('সেমিস্টার *', 'Semester *')}</th>
+                            <th className="py-2.5 px-3">{t('ব্যাচ / সেকশন', 'Batch / Sec')}</th>
+                            <th className="py-2.5 px-3">{t('ইমেইল / মোবাইল', 'Email / Phone')}</th>
+                            {!autoSavedSummary && (
+                              <th className="py-2.5 px-3 text-right">{t('বাদ', 'Drop')}</th>
                             )}
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-200 text-xs">
-                          {studentPreview.validRows.slice(0, 100).map((row) => (
-                            <tr key={`${row.rowNumber}-${row.roll_number}`}>
-                              <td className="py-2 px-4 font-mono text-slate-500 tabular-nums">
-                                #{row.rowNumber}
-                              </td>
-                              <td className="py-2 px-4 font-medium text-slate-900">
-                                {row.full_name}
-                              </td>
-                              <td className="py-2 px-4 font-mono font-semibold text-blue-800 tabular-nums">
-                                {row.roll_number}
-                              </td>
-                              <td className="py-2 px-4 font-mono text-slate-600 tabular-nums">
-                                {row.registration_number || '—'}
-                              </td>
-                              <td className="py-2 px-4 text-slate-700">
-                                {localizeDepartment(row.department, lang)}
-                              </td>
-                              <td className="py-2 px-4 text-slate-600">
-                                {localizeShift(row.shift, lang)}
-                              </td>
-                              <td className="py-2 px-4 text-slate-700">
-                                {localizeSemester(row.semester, lang)}
-                              </td>
-                              <td className="py-2 px-4 font-mono text-slate-600 tabular-nums">
-                                {[
-                                  row.section
-                                    ? `${t('সেকশন', 'Sec')} ${row.section}`
-                                    : '',
-                                  row.session || row.batch || '',
-                                ]
-                                  .filter(Boolean)
-                                  .join(' · ') || '—'}
-                              </td>
-                              {(rawScannedSheet || rawBulkRows) && !autoSavedSummary && (
-                                <td className="py-2 px-3 text-right">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleRemovePreviewRow(row.rowNumber)
-                                    }
-                                    aria-label={t('সারি বাদ দিন', 'Remove row')}
-                                    className="p-1 rounded border border-slate-200 text-slate-500 hover:text-red-700 hover:border-red-200 hover:bg-red-50 cursor-pointer"
-                                  >
-                                    <X className="w-3.5 h-3.5" />
-                                  </button>
-                                </td>
-                              )}
-                            </tr>
-                          ))}
+                          {editableImportEntries
+                            .slice(0, 100)
+                            .map(({ rowNumber, record, valid, errors, dup }) => {
+                              const stValid = valid as
+                                | ValidatedStudentImportRow
+                                | undefined;
+                              const nameVal =
+                                stValid?.full_name ??
+                                pickEditableText(record, [
+                                  'full_name',
+                                  'name',
+                                  'student_name',
+                                  'নাম',
+                                  'শিক্ষার্থীর নাম',
+                                ]);
+                              const rollVal =
+                                stValid?.roll_number ??
+                                pickEditableText(record, [
+                                  'roll_number',
+                                  'roll',
+                                  'board_roll',
+                                  'roll_no',
+                                  'রোল',
+                                  'রোল নম্বর',
+                                ]);
+                              const deptVal =
+                                stValid?.department ??
+                                pickEditableText(record, [
+                                  'department',
+                                  'technology',
+                                  'dept',
+                                  'ডিপার্টমেন্ট',
+                                  'টেকনোলজি',
+                                ]);
+                              const shiftVal =
+                                stValid?.shift ??
+                                pickEditableText(record, ['shift', 'শিফট']);
+                              const semVal =
+                                stValid?.semester ??
+                                pickEditableText(record, [
+                                  'semester',
+                                  'sem',
+                                  'সেমিস্টার',
+                                ]);
+                              const batchVal =
+                                stValid?.batch ??
+                                pickEditableText(record, ['batch', 'batch_no', 'ব্যাচ']);
+                              const secVal =
+                                stValid?.section ??
+                                pickEditableText(record, [
+                                  'section',
+                                  'sec',
+                                  'group',
+                                  'সেকশন',
+                                  'শাখা',
+                                ]);
+                              const emailVal =
+                                stValid?.contact_email ??
+                                pickEditableText(record, [
+                                  'contact_email',
+                                  'email',
+                                  'mail',
+                                  'ইমেইল',
+                                ]);
+                              const phoneVal =
+                                stValid?.phone ??
+                                pickEditableText(record, [
+                                  'phone',
+                                  'mobile',
+                                  'contact_phone',
+                                  'ফোন',
+                                  'মোবাইল',
+                                ]);
+                              const hasError = errors.length > 0;
+                              const isDup =
+                                dup?.status === 'existing_db' ||
+                                dup?.status === 'batch_duplicate';
+
+                              return (
+                                <tr
+                                  key={`st-row-${rowNumber}`}
+                                  className={
+                                    hasError
+                                      ? 'bg-red-50/45'
+                                      : isDup
+                                        ? 'bg-amber-50/40'
+                                        : 'hover:bg-slate-50/60'
+                                  }
+                                >
+                                  <td className="py-2 px-3 align-top whitespace-nowrap">
+                                    <p className="font-mono font-semibold text-slate-700 tabular-nums">
+                                      #{rowNumber}
+                                    </p>
+                                    {hasError ? (
+                                      <p className="text-[11px] font-semibold text-red-700 mt-0.5 max-w-[150px] whitespace-normal">
+                                        {errors[0]}
+                                      </p>
+                                    ) : dup?.status === 'batch_duplicate' ? (
+                                      <p className="text-[11px] font-semibold text-amber-800 mt-0.5 max-w-[150px] whitespace-normal">
+                                        {dup.reason || t('ডুপ্লিকেট সারি', 'Duplicate row')}
+                                      </p>
+                                    ) : dup?.status === 'existing_db' ? (
+                                      <p className="text-[11px] font-semibold text-blue-700 mt-0.5">
+                                        {skipExistingDuplicates
+                                          ? t('স্কিপ হবে (DB)', 'Will skip (DB)')
+                                          : t('DB আপডেট হবে', 'Updates existing')}
+                                      </p>
+                                    ) : (
+                                      <p className="text-[11px] font-semibold text-emerald-700 mt-0.5">
+                                        {t('সঠিক · নতুন', 'Valid · New')}
+                                      </p>
+                                    )}
+                                  </td>
+                                  <td className="py-2 px-2 align-top">
+                                    <input
+                                      type="text"
+                                      disabled={Boolean(autoSavedSummary)}
+                                      value={nameVal}
+                                      onChange={(e) =>
+                                        handleUpdateImportCell(
+                                          rowNumber,
+                                          'full_name',
+                                          e.target.value,
+                                        )
+                                      }
+                                      className="w-40 px-2 py-1.5 border border-slate-300 rounded bg-white text-slate-900 font-medium"
+                                    />
+                                  </td>
+                                  <td className="py-2 px-2 align-top">
+                                    <input
+                                      type="text"
+                                      disabled={Boolean(autoSavedSummary)}
+                                      value={rollVal}
+                                      onChange={(e) =>
+                                        handleUpdateImportCell(
+                                          rowNumber,
+                                          'roll_number',
+                                          e.target.value,
+                                        )
+                                      }
+                                      className="w-24 px-2 py-1.5 border border-slate-300 rounded bg-white font-mono text-blue-800 font-semibold"
+                                    />
+                                  </td>
+                                  <td className="py-2 px-2 align-top">
+                                    <select
+                                      disabled={Boolean(autoSavedSummary)}
+                                      value={deptVal}
+                                      onChange={(e) =>
+                                        handleUpdateImportCell(
+                                          rowNumber,
+                                          'department',
+                                          e.target.value,
+                                        )
+                                      }
+                                      className="w-44 px-2 py-1.5 border border-slate-300 rounded bg-white text-slate-800"
+                                    >
+                                      {!BSPI_DEPARTMENTS.includes(
+                                        deptVal as BspiDepartmentName,
+                                      ) && (
+                                        <option value={deptVal}>
+                                          {deptVal || t('নির্বাচন করুন', 'Select...')}
+                                        </option>
+                                      )}
+                                      {BSPI_DEPARTMENTS.map((d) => (
+                                        <option key={d} value={d}>
+                                          {localizeDepartment(d, lang)}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </td>
+                                  <td className="py-2 px-2 align-top">
+                                    <select
+                                      disabled={Boolean(autoSavedSummary)}
+                                      value={shiftVal}
+                                      onChange={(e) =>
+                                        handleUpdateImportCell(
+                                          rowNumber,
+                                          'shift',
+                                          e.target.value,
+                                        )
+                                      }
+                                      className="w-28 px-2 py-1.5 border border-slate-300 rounded bg-white text-slate-800"
+                                    >
+                                      {!SHIFTS.includes(shiftVal as ShiftType) && (
+                                        <option value={shiftVal}>
+                                          {shiftVal || t('শিফট...', 'Shift...')}
+                                        </option>
+                                      )}
+                                      {SHIFTS.map((s) => (
+                                        <option key={s} value={s}>
+                                          {localizeShift(s, lang)}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </td>
+                                  <td className="py-2 px-2 align-top">
+                                    <select
+                                      disabled={Boolean(autoSavedSummary)}
+                                      value={semVal}
+                                      onChange={(e) =>
+                                        handleUpdateImportCell(
+                                          rowNumber,
+                                          'semester',
+                                          e.target.value,
+                                        )
+                                      }
+                                      className="w-32 px-2 py-1.5 border border-slate-300 rounded bg-white text-slate-800"
+                                    >
+                                      {!SEMESTERS.includes(semVal as SemesterType) && (
+                                        <option value={semVal}>
+                                          {semVal || t('সেমিস্টার...', 'Semester...')}
+                                        </option>
+                                      )}
+                                      {SEMESTERS.map((sem) => (
+                                        <option key={sem} value={sem}>
+                                          {localizeSemester(sem, lang)}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </td>
+                                  <td className="py-2 px-2 align-top">
+                                    <div className="flex items-center gap-1">
+                                      <input
+                                        type="text"
+                                        disabled={Boolean(autoSavedSummary)}
+                                        value={batchVal}
+                                        placeholder="2023"
+                                        onChange={(e) =>
+                                          handleUpdateImportCell(
+                                            rowNumber,
+                                            'batch',
+                                            e.target.value,
+                                          )
+                                        }
+                                        className="w-16 px-2 py-1.5 border border-slate-300 rounded bg-white font-mono"
+                                      />
+                                      <input
+                                        type="text"
+                                        disabled={Boolean(autoSavedSummary)}
+                                        value={secVal}
+                                        placeholder="A"
+                                        onChange={(e) =>
+                                          handleUpdateImportCell(
+                                            rowNumber,
+                                            'section',
+                                            e.target.value,
+                                          )
+                                        }
+                                        className="w-12 px-2 py-1.5 border border-slate-300 rounded bg-white text-center"
+                                      />
+                                    </div>
+                                  </td>
+                                  <td className="py-2 px-2 align-top">
+                                    <div className="space-y-1">
+                                      <input
+                                        type="email"
+                                        disabled={Boolean(autoSavedSummary)}
+                                        value={emailVal}
+                                        placeholder="email@bspi.edu.bd"
+                                        onChange={(e) =>
+                                          handleUpdateImportCell(
+                                            rowNumber,
+                                            'contact_email',
+                                            e.target.value,
+                                          )
+                                        }
+                                        className="w-36 px-2 py-1 border border-slate-300 rounded bg-white font-mono text-[11px]"
+                                      />
+                                      <input
+                                        type="text"
+                                        disabled={Boolean(autoSavedSummary)}
+                                        value={phoneVal}
+                                        placeholder="017..."
+                                        onChange={(e) =>
+                                          handleUpdateImportCell(
+                                            rowNumber,
+                                            'phone',
+                                            e.target.value,
+                                          )
+                                        }
+                                        className="w-36 px-2 py-1 border border-slate-300 rounded bg-white font-mono text-[11px]"
+                                      />
+                                    </div>
+                                  </td>
+                                  {!autoSavedSummary && (
+                                    <td className="py-2 px-3 align-top text-right">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemovePreviewRow(rowNumber)}
+                                        aria-label={t('সারি বাদ দিন', 'Remove row')}
+                                        className="p-1.5 rounded border border-slate-200 text-slate-500 hover:text-red-700 hover:border-red-200 hover:bg-red-50 cursor-pointer"
+                                      >
+                                        <X className="w-3.5 h-3.5" />
+                                      </button>
+                                    </td>
+                                  )}
+                                </tr>
+                              );
+                            })}
                         </tbody>
                       </table>
                     </div>
-                  ) : facultyPreview ? (
-                    <div className="overflow-x-auto max-h-96">
-                      <table className="w-full text-left border-collapse">
+                  ) : (
+                    <div className="overflow-x-auto max-h-[540px]">
+                      <table className="w-full text-left border-collapse min-w-[1000px]">
                         <thead>
                           <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                            <th className="py-2.5 px-4">{t('সারি', 'Row')}</th>
-                            <th className="py-2.5 px-4">
-                              {t('ছবি ও শিক্ষকের নাম', 'Photo & Name')}
-                            </th>
-                            <th className="py-2.5 px-4">
-                              {t('পদবি', 'Designation')}
-                            </th>
-                            <th className="py-2.5 px-4">
-                              {t('টেকনোলজি', 'Technology')}
-                            </th>
-                            <th className="py-2.5 px-4">{t('শিফট', 'Shift')}</th>
-                            <th className="py-2.5 px-4">{t('ফোন', 'Phone')}</th>
-                            <th className="py-2.5 px-4">{t('ইমেইল', 'Email')}</th>
-                            {(rawScannedSheet || rawBulkRows) && !autoSavedSummary && (
-                              <th className="py-2.5 px-3 text-right">
-                                {t('বাদ', 'Drop')}
-                              </th>
+                            <th className="py-2.5 px-3">{t('সারি ও অবস্থা', 'Row & Status')}</th>
+                            <th className="py-2.5 px-3">{t('ছবি ও নাম *', 'Photo & Name *')}</th>
+                            <th className="py-2.5 px-3">{t('পদবি *', 'Designation *')}</th>
+                            <th className="py-2.5 px-3">{t('টেকনোলজি *', 'Technology *')}</th>
+                            <th className="py-2.5 px-3">{t('শিফট *', 'Shift *')}</th>
+                            <th className="py-2.5 px-3">{t('ফোন', 'Phone')}</th>
+                            <th className="py-2.5 px-3">{t('ইমেইল', 'Email')}</th>
+                            {!autoSavedSummary && (
+                              <th className="py-2.5 px-3 text-right">{t('বাদ', 'Drop')}</th>
                             )}
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-200 text-xs">
-                          {facultyPreview.validRows.slice(0, 100).map((row) => (
-                            <tr key={`${row.rowNumber}-${row.full_name}`}>
-                              <td className="py-2 px-4 font-mono text-slate-500 tabular-nums">
-                                #{row.rowNumber}
-                              </td>
-                              <td className="py-2 px-4 font-medium text-slate-900">
-                                <div className="flex items-center gap-2.5 min-w-0">
-                                  <AvatarBadge
-                                    name={row.full_name}
-                                    photoUrl={row.photo_url}
-                                    size="sm"
-                                  />
-                                  <span className="truncate">
-                                    {row.full_name}
-                                    {row.is_guest_teacher
-                                      ? t(' (অতিথি)', ' (Guest)')
-                                      : ''}
-                                  </span>
-                                </div>
-                              </td>
-                              <td className="py-2 px-4 text-slate-700">
-                                {row.designation}
-                              </td>
-                              <td className="py-2 px-4 text-slate-700">
-                                {localizeDepartment(row.department, lang)}
-                              </td>
-                              <td className="py-2 px-4 text-slate-600">
-                                {localizeShift(row.shift, lang)}
-                              </td>
-                              <td className="py-2 px-4 font-mono text-slate-600">
-                                {row.contact_phone || '—'}
-                              </td>
-                              <td className="py-2 px-4 font-mono text-slate-600">
-                                {row.contact_email || '—'}
-                              </td>
-                              {(rawScannedSheet || rawBulkRows) && !autoSavedSummary && (
-                                <td className="py-2 px-3 text-right">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleRemovePreviewRow(row.rowNumber)
-                                    }
-                                    aria-label={t('সারি বাদ দিন', 'Remove row')}
-                                    className="p-1 rounded border border-slate-200 text-slate-500 hover:text-red-700 hover:border-red-200 hover:bg-red-50 cursor-pointer"
-                                  >
-                                    <X className="w-3.5 h-3.5" />
-                                  </button>
-                                </td>
-                              )}
-                            </tr>
-                          ))}
+                          {editableImportEntries
+                            .slice(0, 100)
+                            .map(({ rowNumber, record, valid, errors, dup }) => {
+                              const facValid = valid as
+                                | ValidatedFacultyImportRow
+                                | undefined;
+                              const nameVal =
+                                facValid?.full_name ??
+                                pickEditableText(record, [
+                                  'full_name',
+                                  'name',
+                                  'teacher_name',
+                                  'faculty_name',
+                                  'নাম',
+                                  'শিক্ষকের নাম',
+                                ]);
+                              const desigVal =
+                                facValid?.designation ??
+                                pickEditableText(record, [
+                                  'designation',
+                                  'position',
+                                  'title',
+                                  'rank',
+                                  'পদবি',
+                                ]);
+                              const deptVal =
+                                facValid?.department ??
+                                pickEditableText(record, [
+                                  'department',
+                                  'technology',
+                                  'dept',
+                                  'ডিপার্টমেন্ট',
+                                  'টেকনোলজি',
+                                ]);
+                              const shiftVal =
+                                facValid?.shift ??
+                                pickEditableText(record, ['shift', 'শিফট']);
+                              const phoneVal =
+                                facValid?.contact_phone ??
+                                pickEditableText(record, [
+                                  'contact_phone',
+                                  'phone',
+                                  'mobile',
+                                  'contact',
+                                  'ফোন',
+                                  'মোবাইল',
+                                ]);
+                              const emailVal =
+                                facValid?.contact_email ??
+                                pickEditableText(record, [
+                                  'contact_email',
+                                  'email',
+                                  'mail',
+                                  'ইমেইল',
+                                ]);
+                              const photoVal =
+                                facValid?.photo_url ??
+                                pickEditableText(record, ['photo_url', 'photo', 'avatar']);
+                              const hasError = errors.length > 0;
+                              const isDup =
+                                dup?.status === 'existing_db' ||
+                                dup?.status === 'batch_duplicate';
+
+                              return (
+                                <tr
+                                  key={`fac-row-${rowNumber}`}
+                                  className={
+                                    hasError
+                                      ? 'bg-red-50/45'
+                                      : isDup
+                                        ? 'bg-amber-50/40'
+                                        : 'hover:bg-slate-50/60'
+                                  }
+                                >
+                                  <td className="py-2 px-3 align-top whitespace-nowrap">
+                                    <p className="font-mono font-semibold text-slate-700 tabular-nums">
+                                      #{rowNumber}
+                                    </p>
+                                    {hasError ? (
+                                      <p className="text-[11px] font-semibold text-red-700 mt-0.5 max-w-[150px] whitespace-normal">
+                                        {errors[0]}
+                                      </p>
+                                    ) : dup?.status === 'batch_duplicate' ? (
+                                      <p className="text-[11px] font-semibold text-amber-800 mt-0.5 max-w-[150px] whitespace-normal">
+                                        {dup.reason || t('ডুপ্লিকেট সারি', 'Duplicate row')}
+                                      </p>
+                                    ) : dup?.status === 'existing_db' ? (
+                                      <p className="text-[11px] font-semibold text-blue-700 mt-0.5">
+                                        {skipExistingDuplicates
+                                          ? t('স্কিপ হবে (DB)', 'Will skip (DB)')
+                                          : t('DB আপডেট হবে', 'Updates existing')}
+                                      </p>
+                                    ) : (
+                                      <p className="text-[11px] font-semibold text-emerald-700 mt-0.5">
+                                        {t('সঠিক · নতুন', 'Valid · New')}
+                                      </p>
+                                    )}
+                                  </td>
+                                  <td className="py-2 px-2 align-top">
+                                    <div className="flex items-center gap-2">
+                                      <AvatarBadge
+                                        name={nameVal || 'TR'}
+                                        photoUrl={photoVal}
+                                        size="sm"
+                                      />
+                                      <input
+                                        type="text"
+                                        disabled={Boolean(autoSavedSummary)}
+                                        value={nameVal}
+                                        onChange={(e) =>
+                                          handleUpdateImportCell(
+                                            rowNumber,
+                                            'full_name',
+                                            e.target.value,
+                                          )
+                                        }
+                                        className="w-40 px-2 py-1.5 border border-slate-300 rounded bg-white text-slate-900 font-medium"
+                                      />
+                                    </div>
+                                  </td>
+                                  <td className="py-2 px-2 align-top">
+                                    <input
+                                      type="text"
+                                      disabled={Boolean(autoSavedSummary)}
+                                      value={desigVal}
+                                      onChange={(e) =>
+                                        handleUpdateImportCell(
+                                          rowNumber,
+                                          'designation',
+                                          e.target.value,
+                                        )
+                                      }
+                                      className="w-36 px-2 py-1.5 border border-slate-300 rounded bg-white text-slate-800"
+                                    />
+                                  </td>
+                                  <td className="py-2 px-2 align-top">
+                                    <select
+                                      disabled={Boolean(autoSavedSummary)}
+                                      value={deptVal}
+                                      onChange={(e) =>
+                                        handleUpdateImportCell(
+                                          rowNumber,
+                                          'department',
+                                          e.target.value,
+                                        )
+                                      }
+                                      className="w-44 px-2 py-1.5 border border-slate-300 rounded bg-white text-slate-800"
+                                    >
+                                      {!BSPI_DEPARTMENTS.includes(
+                                        deptVal as BspiDepartmentName,
+                                      ) && (
+                                        <option value={deptVal}>
+                                          {deptVal || t('নির্বাচন করুন', 'Select...')}
+                                        </option>
+                                      )}
+                                      {BSPI_DEPARTMENTS.map((d) => (
+                                        <option key={d} value={d}>
+                                          {localizeDepartment(d, lang)}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </td>
+                                  <td className="py-2 px-2 align-top">
+                                    <select
+                                      disabled={Boolean(autoSavedSummary)}
+                                      value={shiftVal}
+                                      onChange={(e) =>
+                                        handleUpdateImportCell(
+                                          rowNumber,
+                                          'shift',
+                                          e.target.value,
+                                        )
+                                      }
+                                      className="w-32 px-2 py-1.5 border border-slate-300 rounded bg-white text-slate-800"
+                                    >
+                                      {!FACULTY_SHIFTS.includes(
+                                        shiftVal as FacultyShiftType,
+                                      ) && (
+                                        <option value={shiftVal}>
+                                          {shiftVal || t('শিফট...', 'Shift...')}
+                                        </option>
+                                      )}
+                                      {FACULTY_SHIFTS.map((s) => (
+                                        <option key={s} value={s}>
+                                          {localizeShift(s, lang)}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </td>
+                                  <td className="py-2 px-2 align-top">
+                                    <input
+                                      type="text"
+                                      disabled={Boolean(autoSavedSummary)}
+                                      value={phoneVal}
+                                      placeholder="017..."
+                                      onChange={(e) =>
+                                        handleUpdateImportCell(
+                                          rowNumber,
+                                          'contact_phone',
+                                          e.target.value,
+                                        )
+                                      }
+                                      className="w-28 px-2 py-1.5 border border-slate-300 rounded bg-white font-mono"
+                                    />
+                                  </td>
+                                  <td className="py-2 px-2 align-top">
+                                    <input
+                                      type="email"
+                                      disabled={Boolean(autoSavedSummary)}
+                                      value={emailVal}
+                                      placeholder="name@bspi.edu.bd"
+                                      onChange={(e) =>
+                                        handleUpdateImportCell(
+                                          rowNumber,
+                                          'contact_email',
+                                          e.target.value,
+                                        )
+                                      }
+                                      className="w-40 px-2 py-1.5 border border-slate-300 rounded bg-white font-mono"
+                                    />
+                                  </td>
+                                  {!autoSavedSummary && (
+                                    <td className="py-2 px-3 align-top text-right">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemovePreviewRow(rowNumber)}
+                                        aria-label={t('সারি বাদ দিন', 'Remove row')}
+                                        className="p-1.5 rounded border border-slate-200 text-slate-500 hover:text-red-700 hover:border-red-200 hover:bg-red-50 cursor-pointer"
+                                      >
+                                        <X className="w-3.5 h-3.5" />
+                                      </button>
+                                    </td>
+                                  )}
+                                </tr>
+                              );
+                            })}
                         </tbody>
                       </table>
                     </div>
-                  ) : null}
+                  )}
                 </div>
               )}
             </section>

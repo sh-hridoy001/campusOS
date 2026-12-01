@@ -11,6 +11,14 @@ import {
 
 export type ImportEntityKind = 'students' | 'faculty';
 
+export type DuplicateStatus = 'new' | 'existing_db' | 'batch_duplicate';
+
+export interface DuplicateDetectionResult {
+  status: DuplicateStatus;
+  reason?: string;
+  matchedId?: string;
+}
+
 export interface ValidatedStudentImportRow {
   rowNumber: number;
   full_name: string;
@@ -22,6 +30,8 @@ export interface ValidatedStudentImportRow {
   session: string;
   batch: string;
   section: string;
+  contact_email?: string;
+  phone?: string;
 }
 
 export interface ValidatedFacultyImportRow {
@@ -490,6 +500,20 @@ export function validateStudentImportRecords(
       'সেকশন',
       'শাখা',
     ]).slice(0, 20);
+    const contactEmail = pickField(record, [
+      'contact_email',
+      'email',
+      'mail',
+      'ইমেইল',
+    ]).slice(0, 160);
+    const phone = pickField(record, [
+      'phone',
+      'mobile',
+      'contact_phone',
+      'contact',
+      'ফোন',
+      'মোবাইল',
+    ]).slice(0, 40);
 
     if (!fullName) errors.push('নাম খালি রাখা যাবে না');
     if (!rollNumber) errors.push('রোল নম্বর খালি রাখা যাবে না');
@@ -526,6 +550,8 @@ export function validateStudentImportRecords(
         session,
         batch,
         section,
+        ...(contactEmail ? { contact_email: contactEmail } : {}),
+        ...(phone ? { phone } : {}),
       });
     }
   }
@@ -763,6 +789,10 @@ export function validateBulkItemsWithDefaults(
   | { kind: 'faculty'; result: ParsedImportResult<ValidatedFacultyImportRow> } {
   const mergedItems = defaults
     ? items.map(({ rowNumber, record }) => {
+        const manual =
+          record.__manual && typeof record.__manual === 'object'
+            ? (record.__manual as Record<string, boolean>)
+            : {};
         if (kind === 'students') {
           const existingDept = pickField(record, [
             'department',
@@ -790,12 +820,20 @@ export function validateBulkItemsWithDefaults(
             rowNumber,
             record: {
               ...record,
-              department: defaults.department || existingDept,
-              shift: defaults.shift || existingShift,
-              semester: defaults.semester || existingSem,
-              section: defaults.section || existingSection,
-              batch: defaults.batch || existingBatch,
-              session: defaults.session || existingSession,
+              department: manual.department
+                ? existingDept
+                : defaults.department || existingDept,
+              shift: manual.shift ? existingShift : defaults.shift || existingShift,
+              semester: manual.semester
+                ? existingSem
+                : defaults.semester || existingSem,
+              section: manual.section
+                ? existingSection
+                : defaults.section || existingSection,
+              batch: manual.batch ? existingBatch : defaults.batch || existingBatch,
+              session: manual.session
+                ? existingSession
+                : defaults.session || existingSession,
             },
           };
         }
@@ -812,8 +850,10 @@ export function validateBulkItemsWithDefaults(
           rowNumber,
           record: {
             ...record,
-            department: defaults.department || existingDept,
-            shift: defaults.shift || existingShift,
+            department: manual.department
+              ? existingDept
+              : defaults.department || existingDept,
+            shift: manual.shift ? existingShift : defaults.shift || existingShift,
           },
         };
       })
@@ -843,14 +883,206 @@ export async function parseBulkImportFile(
   return validateBulkItemsWithDefaults(items, detectedColumns, kind, defaults);
 }
 
+export function detectStudentImportDuplicates(
+  rows: ValidatedStudentImportRow[],
+  existingStudents: ReadonlyArray<{
+    id?: string;
+    roll_number: string;
+    department: string;
+    contact_email?: string;
+  }>,
+): Map<number, DuplicateDetectionResult> {
+  const existingByRollDept = new Map<string, string>();
+  const existingByRoll = new Map<string, string>();
+  const existingByEmail = new Map<string, string>();
+
+  for (const s of existingStudents) {
+    const id = s.id ?? '';
+    const cleanRoll = s.roll_number.trim().toLowerCase();
+    if (cleanRoll && cleanRoll !== 'নিবন্ধিত') {
+      existingByRollDept.set(`${cleanRoll}::${s.department}`, id);
+      if (!existingByRoll.has(cleanRoll)) {
+        existingByRoll.set(cleanRoll, id);
+      }
+    }
+    const cleanEmail = (s.contact_email || '').trim().toLowerCase();
+    if (cleanEmail && !existingByEmail.has(cleanEmail)) {
+      existingByEmail.set(cleanEmail, id);
+    }
+  }
+
+  const seenRolls = new Map<string, number>();
+  const seenEmails = new Map<string, number>();
+  const result = new Map<number, DuplicateDetectionResult>();
+
+  for (const row of rows) {
+    const cleanRoll = row.roll_number.trim().toLowerCase();
+    const cleanEmail = (row.contact_email || '').trim().toLowerCase();
+
+    const batchRollRow =
+      cleanRoll && cleanRoll !== 'নিবন্ধিত' ? seenRolls.get(cleanRoll) : undefined;
+    const batchEmailRow = cleanEmail ? seenEmails.get(cleanEmail) : undefined;
+
+    if (batchRollRow !== undefined) {
+      result.set(row.rowNumber, {
+        status: 'batch_duplicate',
+        reason: `সারি #${batchRollRow}-এর সাথে রোল মিলছে`,
+      });
+    } else if (batchEmailRow !== undefined) {
+      result.set(row.rowNumber, {
+        status: 'batch_duplicate',
+        reason: `সারি #${batchEmailRow}-এর সাথে ইমেইল মিলছে`,
+      });
+    } else {
+      const dbRollMatch =
+        cleanRoll && cleanRoll !== 'নিবন্ধিত'
+          ? existingByRollDept.get(`${cleanRoll}::${row.department}`) ??
+            existingByRoll.get(cleanRoll)
+          : undefined;
+      const dbEmailMatch = cleanEmail ? existingByEmail.get(cleanEmail) : undefined;
+
+      if (dbRollMatch !== undefined) {
+        result.set(row.rowNumber, {
+          status: 'existing_db',
+          matchedId: dbRollMatch,
+          reason: 'ডাটাবেসে একই রোল রয়েছে',
+        });
+      } else if (dbEmailMatch !== undefined) {
+        result.set(row.rowNumber, {
+          status: 'existing_db',
+          matchedId: dbEmailMatch,
+          reason: 'ডাটাবেসে একই ইমেইল রয়েছে',
+        });
+      } else {
+        result.set(row.rowNumber, { status: 'new' });
+      }
+    }
+
+    if (cleanRoll && cleanRoll !== 'নিবন্ধিত' && !seenRolls.has(cleanRoll)) {
+      seenRolls.set(cleanRoll, row.rowNumber);
+    }
+    if (cleanEmail && !seenEmails.has(cleanEmail)) {
+      seenEmails.set(cleanEmail, row.rowNumber);
+    }
+  }
+
+  return result;
+}
+
+function normalizePhoneDigits(phone: string): string {
+  const digits = phone.replace(/\D+/g, '');
+  return digits.length >= 7 ? digits : '';
+}
+
+export function detectFacultyImportDuplicates(
+  rows: ValidatedFacultyImportRow[],
+  existingFaculty: ReadonlyArray<{
+    id?: string;
+    full_name: string;
+    department: string;
+    contact_email?: string;
+    contact_phone?: string;
+  }>,
+): Map<number, DuplicateDetectionResult> {
+  const existingByNameDept = new Map<string, string>();
+  const existingByEmail = new Map<string, string>();
+  const existingByPhone = new Map<string, string>();
+
+  for (const f of existingFaculty) {
+    const id = f.id ?? '';
+    const nameKey = `${f.full_name.trim().toLowerCase()}::${f.department}`;
+    if (!existingByNameDept.has(nameKey)) {
+      existingByNameDept.set(nameKey, id);
+    }
+    const emailKey = (f.contact_email || '').trim().toLowerCase();
+    if (emailKey && !existingByEmail.has(emailKey)) {
+      existingByEmail.set(emailKey, id);
+    }
+    const phoneKey = normalizePhoneDigits(f.contact_phone || '');
+    if (phoneKey && !existingByPhone.has(phoneKey)) {
+      existingByPhone.set(phoneKey, id);
+    }
+  }
+
+  const seenNameDept = new Map<string, number>();
+  const seenEmails = new Map<string, number>();
+  const seenPhones = new Map<string, number>();
+  const result = new Map<number, DuplicateDetectionResult>();
+
+  for (const row of rows) {
+    const nameKey = `${row.full_name.trim().toLowerCase()}::${row.department}`;
+    const emailKey = (row.contact_email || '').trim().toLowerCase();
+    const phoneKey = normalizePhoneDigits(row.contact_phone || '');
+
+    const batchEmailRow = emailKey ? seenEmails.get(emailKey) : undefined;
+    const batchPhoneRow = phoneKey ? seenPhones.get(phoneKey) : undefined;
+    const batchNameRow = seenNameDept.get(nameKey);
+
+    if (batchEmailRow !== undefined) {
+      result.set(row.rowNumber, {
+        status: 'batch_duplicate',
+        reason: `সারি #${batchEmailRow}-এর সাথে ইমেইল মিলছে`,
+      });
+    } else if (batchPhoneRow !== undefined) {
+      result.set(row.rowNumber, {
+        status: 'batch_duplicate',
+        reason: `সারি #${batchPhoneRow}-এর সাথে মোবাইল নম্বর মিলছে`,
+      });
+    } else if (batchNameRow !== undefined) {
+      result.set(row.rowNumber, {
+        status: 'batch_duplicate',
+        reason: `সারি #${batchNameRow}-এর সাথে নাম ও বিভাগ মিলছে`,
+      });
+    } else {
+      const dbEmail = emailKey ? existingByEmail.get(emailKey) : undefined;
+      const dbPhone = phoneKey ? existingByPhone.get(phoneKey) : undefined;
+      const dbName = existingByNameDept.get(nameKey);
+
+      if (dbEmail !== undefined) {
+        result.set(row.rowNumber, {
+          status: 'existing_db',
+          matchedId: dbEmail,
+          reason: 'ডাটাবেসে একই ইমেইল রয়েছে',
+        });
+      } else if (dbPhone !== undefined) {
+        result.set(row.rowNumber, {
+          status: 'existing_db',
+          matchedId: dbPhone,
+          reason: 'ডাটাবেসে একই মোবাইল রয়েছে',
+        });
+      } else if (dbName !== undefined) {
+        result.set(row.rowNumber, {
+          status: 'existing_db',
+          matchedId: dbName,
+          reason: 'ডাটাবেসে একই নাম ও বিভাগ রয়েছে',
+        });
+      } else {
+        result.set(row.rowNumber, { status: 'new' });
+      }
+    }
+
+    if (emailKey && !seenEmails.has(emailKey)) {
+      seenEmails.set(emailKey, row.rowNumber);
+    }
+    if (phoneKey && !seenPhones.has(phoneKey)) {
+      seenPhones.set(phoneKey, row.rowNumber);
+    }
+    if (!seenNameDept.has(nameKey)) {
+      seenNameDept.set(nameKey, row.rowNumber);
+    }
+  }
+
+  return result;
+}
+
 export function buildSampleCsv(kind: ImportEntityKind): string {
   if (kind === 'students') {
     const rows = [
-      ['full_name', 'roll_number', 'registration_number', 'department', 'shift', 'semester', 'batch', 'section'],
-      ['তানভীর আহমেদ', '654321', '1502234567', 'Computer Science & Technology', '1st Shift', '4th Semester', '2022-23', 'A'],
-      ['সাবিনা ইয়াসমিন', '654322', '1502234568', 'Electrical Technology', '2nd Shift', '6th Semester', '2021-22', 'B'],
-      ['মো. রাকিবুল ইসলাম', '654323', '1502234569', 'Mechanical Technology', '1st Shift', '2nd Semester', '2023-24', 'A'],
-      ['আরিফুল হক', '654324', '1502234570', 'Civil (Wood) Technology', '1st Shift', '5th Semester', '2022-23', 'A'],
+      ['full_name', 'roll_number', 'registration_number', 'department', 'shift', 'semester', 'batch', 'section', 'contact_email', 'phone'],
+      ['তানভীর আহমেদ', '654321', '1502234567', 'Computer Science & Technology', '1st Shift', '4th Semester', '2022-23', 'A', 'tanvir.654321@bspi.edu.bd', '01711-110001'],
+      ['সাবিনা ইয়াসমিন', '654322', '1502234568', 'Electrical Technology', '2nd Shift', '6th Semester', '2021-22', 'B', 'sabina.654322@bspi.edu.bd', '01711-110002'],
+      ['মো. রাকিবুল ইসলাম', '654323', '1502234569', 'Mechanical Technology', '1st Shift', '2nd Semester', '2023-24', 'A', 'rakib.654323@bspi.edu.bd', '01711-110003'],
+      ['আরিফুল হক', '654324', '1502234570', 'Civil (Wood) Technology', '1st Shift', '5th Semester', '2022-23', 'A', 'ariful.654324@bspi.edu.bd', '01711-110004'],
     ];
     return `\uFEFF${rows.map((r) => r.map((v) => `"${v}"`).join(',')).join('\n')}`;
   }

@@ -52,7 +52,6 @@ interface OverviewPanelProps {
   lostFound: LostFoundReport[];
   campusStudents: CampusStudentRecord[];
   campusFaculty: CampusFacultyRecord[];
-  directoryProfiles: UserProfile[];
   onNavigate: (tab: ActiveTab) => void;
   onQuickPromptAssistant: (prompt: string) => void;
   onToggleBookmark: (notice: Notice) => Promise<void>;
@@ -154,7 +153,6 @@ export function OverviewPanel({
   lostFound,
   campusStudents,
   campusFaculty,
-  directoryProfiles,
   onNavigate,
   onQuickPromptAssistant,
   onToggleBookmark,
@@ -238,6 +236,11 @@ export function OverviewPanel({
 
   const urgentCount = useMemo(
     () => notices.filter((n) => n.is_urgent).length,
+    [notices],
+  );
+
+  const topUrgentNotice = useMemo(
+    () => notices.find((n) => n.is_urgent) ?? null,
     [notices],
   );
 
@@ -524,6 +527,45 @@ export function OverviewPanel({
         </div>
       </motion.section>
 
+      {/* Urgent Notice Banner when critical announcements exist */}
+      {urgentCount > 0 && topUrgentNotice && (
+        <section
+          aria-label={t('জরুরি ক্যাম্পাস ঘোষণা', 'Urgent Campus Announcement')}
+          className="rounded-2xl border border-red-200/90 bg-red-50/85 p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-red-100 text-red-700 flex items-center justify-center shrink-0 mt-0.5">
+              <AlertTriangle className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-red-800 tabular-nums">
+                {t(
+                  `জরুরি ঘোষণা (${urgentCount}টি সক্রিয়)`,
+                  `Urgent Campus Notice (${urgentCount} active)`,
+                )}{' '}
+                · {localizeNoticeCategory(topUrgentNotice.category, lang)}
+              </p>
+              <p className="mt-0.5 text-sm font-bold text-slate-900 truncate">
+                {topUrgentNotice.title}
+              </p>
+              {topUrgentNotice.content.trim() && (
+                <p className="mt-0.5 text-xs text-slate-700 line-clamp-1">
+                  {topUrgentNotice.content}
+                </p>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('notices')}
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-700 text-white text-xs font-semibold hover:bg-red-800 transition-colors active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <span>{t('জরুরি নোটিশ দেখুন', 'Open Notices')}</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </section>
+      )}
+
       {/* 2. Quick Campus Actions (4 clear, large clickable cards) */}
       <section aria-labelledby="quick-actions-heading" className="space-y-3.5">
         <div className="flex items-center justify-between gap-4">
@@ -806,8 +848,12 @@ export function OverviewPanel({
           )}
         </section>
 
-        {/* Right 5 cols: Live / Next Class Spotlight + Today's Schedule */}
-        <div className="lg:col-span-5 space-y-6">
+        {/* Right 5 cols: Live / Next Class Spotlight + Today's Schedule (first on mobile for students) */}
+        <div
+          className={`lg:col-span-5 space-y-6 ${
+            profile.role === 'student' ? 'order-first lg:order-last' : ''
+          }`}
+        >
           <section className="bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-2xl shadow-xs overflow-hidden">
             <div className="px-5 sm:px-6 py-4 border-b border-slate-200/80 flex items-center justify-between gap-4">
               <div className="min-w-0">
@@ -924,7 +970,7 @@ export function OverviewPanel({
             )}
           </section>
 
-          {/* Secondary Utility Strip: Study PDFs & Lost/Found */}
+          {/* Secondary Utility Strip: Study PDFs, BTEB Probidhan 2022 & Lost/Found */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <button
               type="button"
@@ -958,6 +1004,24 @@ export function OverviewPanel({
               <p className="mt-0.5 text-xs text-slate-500 group-hover:text-blue-700 transition-colors">
                 {t(`মোট ${lostFound.length}টি ক্যাম্পাস পোস্ট`, `${lostFound.length} total campus posts`)}
               </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('directory')}
+              className="group sm:col-span-2 text-left p-4 rounded-2xl bg-blue-50/50 border border-blue-200/80 hover:border-blue-300 hover:bg-blue-50/80 transition-all duration-150 active:scale-[0.98] flex items-center justify-between gap-3 cursor-pointer"
+            >
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-blue-800 flex items-center gap-1.5">
+                  <Library className="w-3.5 h-3.5 shrink-0" />
+                  <span>{t('BTEB প্রবিধান ২০২২ বুকলিস্ট ও সিলেবাস', 'BTEB Probidhan 2022 Booklist & Syllabus')}</span>
+                </p>
+                <p className="mt-1 text-xs text-slate-600 truncate">
+                  {departmentDisplay}
+                  {semesterDisplay ? ` · ${semesterDisplay}` : ''}
+                </p>
+              </div>
+              <ArrowRight className="w-4 h-4 text-blue-700 group-hover:translate-x-0.5 transition-transform shrink-0" />
             </button>
           </div>
 
@@ -1006,36 +1070,6 @@ export function OverviewPanel({
               ))}
             </div>
           </section>
-
-          {/* Admin-only Directory Snapshot */}
-          {profile.role === 'admin' && directoryProfiles.length > 0 && (
-            <section className="bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-2xl shadow-xs overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-slate-200/80 flex items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <Users className="w-4 h-4 text-blue-700 shrink-0" />
-                  <span>{t('নিবন্ধিত BSPI সদস্যবৃন্দ', 'Registered BSPI Members')}</span>
-                </h2>
-                <span className="text-xs font-mono text-slate-500 tabular-nums">
-                  {directoryProfiles.length} {t('জন', 'members')}
-                </span>
-              </div>
-              <div className="divide-y divide-slate-200/80 max-h-56 overflow-y-auto">
-                {directoryProfiles.slice(0, 8).map((member) => (
-                  <div
-                    key={member.uid}
-                    className="px-5 py-2.5 flex items-center justify-between gap-3 text-xs"
-                  >
-                    <span className="font-medium text-slate-800 truncate">
-                      {member.full_name}
-                    </span>
-                    <span className="text-slate-500 shrink-0 truncate max-w-[55%]">
-                      {localizeRole(member.role, lang)} · {localizeDepartment(member.department, lang)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
         </div>
       </div>
     </div>
