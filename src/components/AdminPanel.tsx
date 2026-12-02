@@ -17,6 +17,7 @@ import {
   Image as ImageIcon,
   Lock,
   Megaphone,
+  MessageSquareWarning,
   PackageSearch,
   Pencil,
   Plus,
@@ -94,7 +95,12 @@ import {
 } from '../lib/studentDirectory';
 import { BSPI_INSTITUTE } from '../data/bspi';
 import {
+  isValidComplaintCategory,
+  normalizeComplaintStatus,
+} from '../lib/complaints';
+import {
   BSPI_DEPARTMENTS,
+  COMPLAINT_CATEGORIES,
   FACULTY_SHIFTS,
   SEMESTERS,
   SHIFTS,
@@ -105,6 +111,7 @@ import {
   type CampusFacultyRecord,
   type CampusStudentRecord,
   type ClassRoutine,
+  type ComplaintRecord,
   type FacultyShiftType,
   type Notice,
   type PendingRoleInvite,
@@ -113,6 +120,7 @@ import {
   type UserProfile,
   type UserRole,
 } from '../types';
+import { AdminComplaintsTab } from './AdminComplaintsTab';
 import { AvatarBadge, type SelectedBioTarget } from './BioDataModal';
 import {
   FacultyEditorModal,
@@ -137,6 +145,7 @@ const VALID_AUDIT_ACTIONS: readonly AuditLogAction[] = [
   'pending_invite_create',
   'invite_revoke',
   'teacher_approve',
+  'complaint_status_update',
 ];
 
 function formatAuditActionLabel(action: AuditLogAction, lang: AppLanguage): string {
@@ -161,6 +170,8 @@ function formatAuditActionLabel(action: AuditLogAction, lang: AppLanguage): stri
       return lang === 'bn' ? 'রোল আমন্ত্রণ বাতিল' : 'Role Invite Revoked';
     case 'teacher_approve':
       return lang === 'bn' ? 'শিক্ষক অনুমোদন' : 'Teacher Approved';
+    case 'complaint_status_update':
+      return lang === 'bn' ? 'অভিযোগ অবস্থা আপডেট' : 'Complaint Status Updated';
     default:
       return action;
   }
@@ -205,6 +216,7 @@ function pickEditableText(
 
 interface AdminPanelProps {
   profile: UserProfile;
+  isStrictAdmin?: boolean;
   accessToken: string;
   notices: Notice[];
   routines: ClassRoutine[];
@@ -215,7 +227,13 @@ interface AdminPanelProps {
   onSelectBioTarget?: (target: SelectedBioTarget) => void;
 }
 
-type AdminSubTab = 'overview' | 'students' | 'faculty' | 'roles' | 'import';
+type AdminSubTab =
+  | 'overview'
+  | 'students'
+  | 'faculty'
+  | 'roles'
+  | 'complaints'
+  | 'import';
 
 interface ScannedSheetPageItem {
   id: string;
@@ -229,6 +247,7 @@ interface ScannedSheetPageItem {
 
 export function AdminPanel({
   profile,
+  isStrictAdmin,
   accessToken,
   notices,
   routines,
@@ -240,7 +259,8 @@ export function AdminPanel({
 }: AdminPanelProps) {
   const { showToast } = useToast();
   const { lang, t } = useLanguage();
-  const isSuperAdmin = profile.role === 'admin';
+  const isSuperAdmin =
+    (isStrictAdmin ?? profile.role === 'admin') && profile.role === 'admin';
   const [subTab, setSubTab] = useState<AdminSubTab>('overview');
   const [panelError, setPanelError] = useState<string | null>(null);
 
@@ -286,9 +306,11 @@ export function AdminPanel({
   const [revokingInviteId, setRevokingInviteId] = useState<string | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [loadingAuditLogs, setLoadingAuditLogs] = useState(false);
+  const [complaints, setComplaints] = useState<ComplaintRecord[]>([]);
+  const [loadingComplaints, setLoadingComplaints] = useState(false);
 
   useEffect(() => {
-    if (!isSuperAdmin && subTab === 'roles') {
+    if (!isSuperAdmin && (subTab === 'roles' || subTab === 'complaints')) {
       setSubTab('overview');
     }
   }, [isSuperAdmin, subTab]);
@@ -380,6 +402,79 @@ export function AdminPanel({
       },
       () => {
         setLoadingAuditLogs(false);
+      },
+    );
+    return () => unsub();
+  }, [isSuperAdmin]);
+
+  useEffect(() => {
+    if (!isSuperAdmin) {
+      setComplaints([]);
+      setLoadingComplaints(false);
+      return;
+    }
+    setLoadingComplaints(true);
+    const q = query(
+      collection(db, 'complaints'),
+      orderBy('created_at', 'desc'),
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const items: ComplaintRecord[] = snap.docs.map((d) => {
+          const data = d.data();
+          const category = isValidComplaintCategory(data.category)
+            ? data.category
+            : COMPLAINT_CATEGORIES[5];
+          const isAnonymous = Boolean(data.is_anonymous);
+          return {
+            id: d.id,
+            tracking_id: String(data.tracking_id ?? d.id),
+            category,
+            subject: String(data.subject ?? ''),
+            description: String(data.description ?? ''),
+            is_anonymous: isAnonymous,
+            status: normalizeComplaintStatus(data.status),
+            admin_remark:
+              typeof data.admin_remark === 'string' && data.admin_remark
+                ? data.admin_remark
+                : undefined,
+            submitted_by_uid:
+              !isAnonymous && typeof data.submitted_by_uid === 'string'
+                ? data.submitted_by_uid
+                : undefined,
+            submitted_by_name:
+              !isAnonymous && typeof data.submitted_by_name === 'string'
+                ? data.submitted_by_name
+                : undefined,
+            submitted_by_roll:
+              !isAnonymous && typeof data.submitted_by_roll === 'string'
+                ? data.submitted_by_roll
+                : undefined,
+            submitted_by_email:
+              !isAnonymous && typeof data.submitted_by_email === 'string'
+                ? data.submitted_by_email
+                : undefined,
+            submitted_by_department:
+              !isAnonymous && typeof data.submitted_by_department === 'string'
+                ? data.submitted_by_department
+                : undefined,
+            created_at: timestampToIso(data.created_at),
+            updated_at: data.updated_at
+              ? timestampToIso(data.updated_at)
+              : undefined,
+          };
+        });
+        setComplaints(items);
+        setLoadingComplaints(false);
+      },
+      (err) => {
+        setLoadingComplaints(false);
+        try {
+          handleFirestoreError(err, OperationType.LIST, 'complaints');
+        } catch (wrappedErr) {
+          setPanelError(formatFirebaseError(wrappedErr));
+        }
       },
     );
     return () => unsub();
@@ -2568,6 +2663,21 @@ export function AdminPanel({
                         : t('ইউজার ও রোল', 'Users & Roles'),
                     icon: UserCog,
                   },
+                  {
+                    id: 'complaints' as const,
+                    label: (() => {
+                      const pendingCount = complaints.filter(
+                        (c) => c.status === 'pending',
+                      ).length;
+                      return pendingCount > 0
+                        ? t(
+                            `অভিযোগ বক্স (${pendingCount})`,
+                            `Complaint Box (${pendingCount})`,
+                          )
+                        : t('অভিযোগ বক্স', 'Complaint Box');
+                    })(),
+                    icon: MessageSquareWarning,
+                  },
                 ]
               : []),
             {
@@ -4284,6 +4394,15 @@ export function AdminPanel({
             </div>
           )}
         </div>
+      )}
+
+      {/* TAB 4B: ADMIN-ONLY COMPLAINT BOX MODERATION */}
+      {subTab === 'complaints' && isSuperAdmin && (
+        <AdminComplaintsTab
+          profile={profile}
+          complaints={complaints}
+          loading={loadingComplaints}
+        />
       )}
 
       {/* TAB 5: IMAGE & BULK IMPORT STUDIO */}

@@ -240,7 +240,8 @@ export type AuditLogAction =
   | 'record_delete'
   | 'pending_invite_create'
   | 'invite_revoke'
-  | 'teacher_approve';
+  | 'teacher_approve'
+  | 'complaint_status_update';
 
 export interface AuditLogEntry {
   id: string;
@@ -253,6 +254,44 @@ export interface AuditLogEntry {
   created_at?: string;
 }
 
+export const COMPLAINT_CATEGORIES = [
+  'ক্লাস ও রুটিন',
+  'ল্যাব ও ইকুইপমেন্ট',
+  'হোস্টেল ও ক্যাম্পাস সুবিধা',
+  'প্রশাসনিক সেবা',
+  'নিরাপত্তা ও শৃঙ্খলা',
+  'পরামর্শ / অন্যান্য',
+] as const;
+export type ComplaintCategory = (typeof COMPLAINT_CATEGORIES)[number];
+
+export const COMPLAINT_STATUSES = ['pending', 'in_review', 'resolved'] as const;
+export type ComplaintStatus = (typeof COMPLAINT_STATUSES)[number];
+
+export interface ComplaintRecord {
+  id: string;
+  tracking_id: string;
+  category: ComplaintCategory;
+  subject: string;
+  description: string;
+  is_anonymous: boolean;
+  status: ComplaintStatus;
+  admin_remark?: string;
+  submitted_by_uid?: string;
+  submitted_by_name?: string;
+  submitted_by_roll?: string;
+  submitted_by_email?: string;
+  submitted_by_department?: string;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface ComplaintStatusRecord {
+  tracking_id: string;
+  status: ComplaintStatus;
+  admin_remark?: string;
+  updated_at?: string;
+}
+
 export type ActiveTab =
   | 'overview'
   | 'student-directory'
@@ -263,5 +302,6 @@ export type ActiveTab =
   | 'assistant'
   | 'notes'
   | 'lost-found'
+  | 'complaint-box'
   | 'teacher-panel'
   | 'admin-panel';

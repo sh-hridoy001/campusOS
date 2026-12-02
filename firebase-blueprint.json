@@ -580,7 +580,8 @@
             "bulk_import_students",
             "bulk_import_faculty",
             "record_delete",
-            "invite_revoke"
+            "invite_revoke",
+            "complaint_status_update"
           ],
           "description": "Type of administrative action performed."
         },
@@ -630,6 +631,140 @@
         "details",
         "created_at"
       ]
+    },
+    "Complaint": {
+      "title": "Complaint",
+      "description": "Digital complaint or suggestion submission readable strictly by verified Campus Admins. Identity fields are omitted when is_anonymous is true.",
+      "type": "object",
+      "properties": {
+        "tracking_id": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 12,
+          "pattern": "^OBH-[A-Z0-9]{4,8}$",
+          "description": "Short unique tracking ID (e.g., OBH-4K9P)."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "ক্লাস ও রুটিন",
+            "ল্যাব ও ইকুইপমেন্ট",
+            "হোস্টেল ও ক্যাম্পাস সুবিধা",
+            "প্রশাসনিক সেবা",
+            "নিরাপত্তা ও শৃঙ্খলা",
+            "পরামর্শ / অন্যান্য"
+          ],
+          "description": "Complaint or suggestion category."
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Complaint headline."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 3000,
+          "description": "Detailed complaint or suggestion text."
+        },
+        "is_anonymous": {
+          "type": "boolean",
+          "description": "When true, all submitter identity fields are strictly omitted."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "in_review", "resolved"],
+          "description": "Moderation lifecycle status."
+        },
+        "admin_remark": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1000,
+          "description": "Optional public remark added by a Campus Admin."
+        },
+        "submitted_by_uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Optional submitter Firebase UID (omitted when anonymous)."
+        },
+        "submitted_by_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Optional submitter name (omitted when anonymous)."
+        },
+        "submitted_by_roll": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40,
+          "description": "Optional submitter board roll (omitted when anonymous)."
+        },
+        "submitted_by_email": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200,
+          "description": "Optional submitter email (omitted when anonymous)."
+        },
+        "submitted_by_department": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100,
+          "description": "Optional submitter department (omitted when anonymous)."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when complaint was submitted."
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when complaint was last updated by an Admin."
+        }
+      },
+      "required": [
+        "tracking_id",
+        "category",
+        "subject",
+        "description",
+        "is_anonymous",
+        "status",
+        "created_at"
+      ]
+    },
+    "ComplaintStatus": {
+      "title": "ComplaintStatus",
+      "description": "Zero-PII status mirror document keyed by exact Tracking ID so submitters can check status without exposing complaint details or lists.",
+      "type": "object",
+      "properties": {
+        "tracking_id": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 12,
+          "pattern": "^OBH-[A-Z0-9]{4,8}$",
+          "description": "Unique complaint Tracking ID."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "in_review", "resolved"],
+          "description": "Current resolution status."
+        },
+        "admin_remark": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1000,
+          "description": "Optional public remark from Admin."
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest status update."
+        }
+      },
+      "required": ["tracking_id", "status", "updated_at"]
     }
   },
   "firestore": {
@@ -664,6 +799,14 @@
     "/audit_logs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "Immutable admin activity audit logs readable and appendable only by verified Super Admins."
+    },
+    "/complaints/{trackingId}": {
+      "schema": { "$ref": "#/entities/Complaint" },
+      "description": "Private Digital Complaint & Suggestion Box submissions readable and modifiable strictly by verified Admins."
+    },
+    "/complaint_status/{trackingId}": {
+      "schema": { "$ref": "#/entities/ComplaintStatus" },
+      "description": "Zero-PII status tracker documents keyed by exact Tracking ID (single-doc get by signed-in users, list restricted strictly to Admins)."
     }
   }
 }

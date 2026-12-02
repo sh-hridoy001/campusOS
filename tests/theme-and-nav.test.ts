@@ -67,7 +67,7 @@ test('6 curated themes match exact BSPI CampusOS specs and persistence key', () 
   assert.equal(isCampusThemeId('unknown-theme'), false);
 });
 
-test('src/index.css defines @custom-variant dark, 6 theme scopes, 12px frosted blur & fine-pointer spotlight', () => {
+test('src/index.css defines @custom-variant dark, 6 theme scopes, 20px saturated frosted glass & fine-pointer spotlight', () => {
   const css = readProjectFile('src/index.css');
   assert.match(css, /@custom-variant\s+dark/);
   assert.match(css, /:root\[data-theme="kaptai-emerald"\]/);
@@ -76,7 +76,12 @@ test('src/index.css defines @custom-variant dark, 6 theme scopes, 12px frosted b
   assert.match(css, /:root\[data-theme="kaptai-lake-teal"\]/);
   assert.match(css, /:root\[data-theme="cyber-carbon"\]/);
   assert.match(css, /:root\[data-theme="royal-academic"\]/);
-  assert.match(css, /backdrop-filter:\s*blur\(12px\)/);
+  assert.match(css, /rgba\(255,\s*255,\s*255,\s*0\.58\)/);
+  assert.match(css, /rgba\(15,\s*23,\s*42,\s*0\.58\)/);
+  assert.match(css, /rgba\(255,\s*255,\s*255,\s*0\.40\)/);
+  assert.match(css, /rgba\(255,\s*255,\s*255,\s*0\.05\)/);
+  assert.match(css, /backdrop-filter:\s*blur\(20px\)\s+saturate\(180%\)/);
+  assert.match(css, /0\s+10px\s+30px\s+-10px\s+rgba\(0,\s*0,\s*0,\s*0\.12\)/);
   assert.match(css, /200ms\s+ease-out/);
   assert.match(css, /@media\s*\(pointer:\s*fine\)/);
   assert.match(css, /--mouse-x/);
@@ -93,8 +98,15 @@ test('App.tsx replaces desktop left sidebar with floating TopNavBar and MobileFl
   assert.match(appSource, /duration:\s*0\.2,\s*ease:\s*'easeOut'/);
 });
 
-test('TopNavShell.tsx implements pill nav, 200ms sliding indicator, ThemeSwitcher, AI trigger & urgent notice pulse', () => {
+test('TopNavShell.tsx implements BSPI crest logo, 36px aligned controls, pill nav, 200ms indicator & urgent pulse', () => {
   const navSource = readProjectFile('src/components/TopNavShell.tsx');
+  assert.equal(
+    fs.existsSync(path.join(process.cwd(), 'public/assets/aistudio/image_2addb179.png')),
+    true,
+  );
+  assert.match(navSource, /\/assets\/aistudio\/image_2addb179\.png/);
+  assert.match(navSource, /w-9 h-9 rounded-xl/);
+  assert.match(navSource, /rgba\(255, 255, 255, 0\.35\)/);
   assert.match(navSource, /BSPI Kaptai/);
   assert.match(navSource, /layoutId="desktop-top-pill"/);
   assert.match(navSource, /duration:\s*0\.2,\s*ease:\s*'easeOut'/);

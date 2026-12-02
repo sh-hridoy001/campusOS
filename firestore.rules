@@ -700,7 +700,8 @@ service cloud.firestore {
         'record_delete',
         'pending_invite_create',
         'invite_revoke',
-        'teacher_approve'
+        'teacher_approve',
+        'complaint_status_update'
       ];
     }
 
@@ -744,6 +745,143 @@ service cloud.firestore {
         && incoming().created_at == request.time;
 
       allow update, delete: if false;
+    }
+
+    function isValidComplaintId(id) {
+      return id is string && id.size() >= 8 && id.size() <= 12 && id.matches('^OBH-[A-Z0-9]{4,8}$');
+    }
+
+    function isValidComplaintCategory(val) {
+      return val is string && val in [
+        'ক্লাস ও রুটিন',
+        'ল্যাব ও ইকুইপমেন্ট',
+        'হোস্টেল ও ক্যাম্পাস সুবিধা',
+        'প্রশাসনিক সেবা',
+        'নিরাপত্তা ও শৃঙ্খলা',
+        'পরামর্শ / অন্যান্য'
+      ];
+    }
+
+    function isValidComplaintStatus(val) {
+      return val is string && val in ['pending', 'in_review', 'resolved'];
+    }
+
+    function isValidComplaint(data) {
+      return data.keys().hasAll([
+          'tracking_id',
+          'category',
+          'subject',
+          'description',
+          'is_anonymous',
+          'status',
+          'created_at'
+        ])
+        && data.keys().hasOnly([
+          'tracking_id',
+          'category',
+          'subject',
+          'description',
+          'is_anonymous',
+          'status',
+          'admin_remark',
+          'updated_at',
+          'submitted_by_uid',
+          'submitted_by_name',
+          'submitted_by_roll',
+          'submitted_by_email',
+          'submitted_by_department'
+        ])
+        && isValidComplaintId(data.tracking_id)
+        && isValidComplaintCategory(data.category)
+        && data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 200
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 3000
+        && data.is_anonymous is bool
+        && isValidComplaintStatus(data.status)
+        && (!('admin_remark' in data) || (data.admin_remark is string && data.admin_remark.size() <= 1000))
+        && data.created_at is timestamp
+        && (!('updated_at' in data) || data.updated_at is timestamp)
+        && (
+          (
+            data.is_anonymous == true
+            && !('submitted_by_uid' in data)
+            && !('submitted_by_name' in data)
+            && !('submitted_by_roll' in data)
+            && !('submitted_by_email' in data)
+            && !('submitted_by_department' in data)
+          )
+          || (
+            data.is_anonymous == false
+            && ('submitted_by_uid' in data) && isValidId(data.submitted_by_uid)
+            && ('submitted_by_name' in data) && data.submitted_by_name is string && data.submitted_by_name.size() >= 1 && data.submitted_by_name.size() <= 120
+            && (!('submitted_by_roll' in data) || (data.submitted_by_roll is string && data.submitted_by_roll.size() <= 40))
+            && (!('submitted_by_email' in data) || (data.submitted_by_email is string && data.submitted_by_email.size() <= 200))
+            && (!('submitted_by_department' in data) || (data.submitted_by_department is string && data.submitted_by_department.size() <= 100))
+          )
+        );
+    }
+
+    function isValidComplaintStatusDoc(data) {
+      return data.keys().hasAll(['tracking_id', 'status', 'updated_at'])
+        && data.keys().hasOnly(['tracking_id', 'status', 'admin_remark', 'updated_at'])
+        && isValidComplaintId(data.tracking_id)
+        && isValidComplaintStatus(data.status)
+        && (!('admin_remark' in data) || (data.admin_remark is string && data.admin_remark.size() <= 1000))
+        && data.updated_at is timestamp;
+    }
+
+    match /complaints/{trackingId} {
+      allow get: if isSignedIn() && isValidComplaintId(trackingId) && isAdmin();
+      allow list: if isSignedIn() && isAdmin();
+
+      allow create: if isSignedIn()
+        && isValidComplaintId(trackingId)
+        && isValidComplaint(incoming())
+        && incoming().tracking_id == trackingId
+        && incoming().status == 'pending'
+        && (!('admin_remark' in incoming()) || incoming().admin_remark == '')
+        && incoming().created_at == request.time
+        && (incoming().is_anonymous == true || incoming().submitted_by_uid == request.auth.uid)
+        && existsAfter(/databases/$(database)/documents/complaint_status/$(trackingId));
+
+      allow update: if isSignedIn()
+        && isValidComplaintId(trackingId)
+        && isAdmin()
+        && isValidComplaint(incoming())
+        && incoming().tracking_id == existing().tracking_id
+        && incoming().category == existing().category
+        && incoming().subject == existing().subject
+        && incoming().description == existing().description
+        && incoming().is_anonymous == existing().is_anonymous
+        && incoming().created_at == existing().created_at
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'admin_remark', 'updated_at'])
+        && incoming().updated_at == request.time
+        && existsAfter(/databases/$(database)/documents/complaint_status/$(trackingId));
+
+      allow delete: if isSignedIn() && isValidComplaintId(trackingId) && isAdmin();
+    }
+
+    match /complaint_status/{trackingId} {
+      allow get: if isSignedIn() && isValidComplaintId(trackingId);
+      allow list: if isSignedIn() && isAdmin();
+
+      allow create: if isSignedIn()
+        && isValidComplaintId(trackingId)
+        && isValidComplaintStatusDoc(incoming())
+        && incoming().tracking_id == trackingId
+        && incoming().status == 'pending'
+        && (!('admin_remark' in incoming()) || incoming().admin_remark == '')
+        && incoming().updated_at == request.time
+        && existsAfter(/databases/$(database)/documents/complaints/$(trackingId));
+
+      allow update: if isSignedIn()
+        && isValidComplaintId(trackingId)
+        && isAdmin()
+        && isValidComplaintStatusDoc(incoming())
+        && incoming().tracking_id == existing().tracking_id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'admin_remark', 'updated_at'])
+        && incoming().updated_at == request.time;
+
+      allow delete: if isSignedIn() && isValidComplaintId(trackingId) && isAdmin();
     }
   }
 }

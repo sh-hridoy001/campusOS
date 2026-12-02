@@ -11,6 +11,7 @@ import {
   LogOut,
   Megaphone,
   Menu,
+  MessageSquareWarning,
   PackageSearch,
   Palette,
   RefreshCw,
@@ -25,6 +26,44 @@ import { useTheme, type CampusThemeId } from '../lib/theme';
 import type { ActiveTab, UserProfile, UserRole } from '../types';
 import { AvatarBadge } from './BioDataModal';
 import { PWAInstallButton } from './PWAComponents';
+
+interface BspiCrestBadgeProps {
+  size?: 'sm' | 'md';
+}
+
+export function BspiCrestBadge({ size = 'md' }: BspiCrestBadgeProps) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const boxClass = size === 'sm' ? 'w-8 h-8 rounded-xl' : 'w-9 h-9 rounded-xl';
+  const imgClass = size === 'sm' ? 'w-7 h-7' : 'w-8 h-8';
+
+  return (
+    <span
+      data-preserve-surface="true"
+      className={`${boxClass} p-0.5 shrink-0 flex items-center justify-center overflow-hidden shadow-xs campus-theme-transition`}
+      style={{
+        backgroundColor: 'rgba(255, 255, 255, 0.90)',
+        border: '1px solid rgba(255, 255, 255, 0.35)',
+      }}
+    >
+      {!imgFailed ? (
+        <img
+          src="/assets/aistudio/image_2addb179.png"
+          alt="Bangladesh Sweden Polytechnic Institute (BSPI) crest"
+          className={`${imgClass} object-contain select-none`}
+          referrerPolicy="no-referrer"
+          onError={() => setImgFailed(true)}
+        />
+      ) : (
+        <span
+          className="text-[10px] font-bold tracking-tight"
+          style={{ color: '#1E3A8A' }}
+        >
+          BSPI
+        </span>
+      )}
+    </span>
+  );
+}
 
 interface ThemeSwitcherProps {
   compact?: boolean;
@@ -74,14 +113,9 @@ export function ThemeSwitcher({
         aria-expanded={open}
         aria-haspopup="menu"
         aria-label={t('থিম পরিবর্তন করুন', 'Switch Theme')}
-        className={`campus-theme-transition inline-flex items-center gap-1.5 rounded-full border text-xs font-medium cursor-pointer active:scale-[0.98] whitespace-nowrap shrink-0 ${
-          compact ? 'px-2.5 py-1.5' : 'px-3 py-1.5'
+        className={`campus-theme-transition campus-nav-control inline-flex items-center justify-center gap-1.5 rounded-full border text-xs font-medium cursor-pointer active:scale-[0.98] whitespace-nowrap shrink-0 ${
+          compact ? 'h-8 px-2.5' : 'h-9 px-3'
         }`}
-        style={{
-          backgroundColor: 'var(--campus-surface)',
-          borderColor: 'var(--campus-border)',
-          color: 'var(--campus-text)',
-        }}
       >
         <span
           data-preserve-surface="true"
@@ -111,7 +145,7 @@ export function ThemeSwitcher({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 4, scale: 0.97 }}
             transition={{ duration: 0.16, ease: 'easeOut' }}
-            className={`absolute top-full mt-2 w-72 sm:w-[376px] max-h-[75vh] overflow-y-auto rounded-2xl border p-2 shadow-xl z-50 campus-glass-nav ${
+            className={`absolute top-full mt-2 w-72 sm:w-[376px] max-h-[75vh] overflow-y-auto rounded-2xl border p-2 z-50 campus-glass-popover ${
               align === 'right' ? 'right-0' : 'left-0'
             }`}
           >
@@ -261,7 +295,9 @@ export function TopNavBar({
     activeTab === 'teacher-directory' ||
     activeTab === 'directory';
   const isResourcesActive =
-    activeTab === 'notes' || activeTab === 'lost-found';
+    activeTab === 'notes' ||
+    activeTab === 'lost-found' ||
+    activeTab === 'complaint-box';
 
   const activeCapsuleKey: string | null =
     activeTab === 'overview'
@@ -302,8 +338,9 @@ export function TopNavBar({
       key={pillKey}
       type="button"
       onClick={onClick}
+      data-active={active ? 'true' : 'false'}
       aria-expanded={options?.expanded}
-      className="campus-theme-transition relative inline-flex items-center gap-1.5 px-3 xl:px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
+      className="campus-theme-transition campus-capsule-tab relative inline-flex items-center justify-center gap-1.5 h-7 px-3 xl:px-3.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
       style={{
         color: active
           ? 'var(--campus-active-pill-text)'
@@ -347,23 +384,17 @@ export function TopNavBar({
       className="sticky top-0 lg:top-3 z-40 w-full lg:px-6 xl:px-8"
     >
       {/* Desktop Floating Top Pill Navigation Bar */}
-      <div className="hidden lg:flex max-w-7xl mx-auto h-14 px-3.5 xl:px-4 rounded-2xl border shadow-sm campus-glass-nav campus-theme-transition items-center justify-between gap-3">
-        {/* Left: Brand Logo & Subtle BSPI Kaptai Badge */}
+      <div className="hidden lg:flex max-w-7xl mx-auto h-14 px-3.5 xl:px-4 rounded-2xl border campus-glass-nav campus-theme-transition items-center justify-between gap-3">
+        {/* Left: Official BSPI Crest Logo, CampusOS Title & BSPI Kaptai Badge (10px spacing) */}
         <button
           type="button"
           onClick={() => navigateAndClose('overview')}
           className="inline-flex items-center gap-2.5 shrink-0 cursor-pointer active:scale-[0.98] transition-transform"
         >
-          <span
-            data-preserve-surface="true"
-            className="w-8 h-8 rounded-xl text-white flex items-center justify-center font-display font-bold text-sm shadow-xs campus-theme-transition"
-            style={{ backgroundColor: 'var(--campus-accent)' }}
-          >
-            C
-          </span>
-          <span className="flex items-center gap-2 whitespace-nowrap">
+          <BspiCrestBadge size="md" />
+          <span className="inline-flex items-center gap-2.5 whitespace-nowrap">
             <span
-              className="font-display font-bold text-base tracking-tight"
+              className="font-display font-bold text-base tracking-tight leading-none"
               style={{ color: 'var(--campus-text)' }}
             >
               CampusOS
@@ -381,14 +412,10 @@ export function TopNavBar({
           </span>
         </button>
 
-        {/* Center: Capsule Pill Container */}
+        {/* Center: Frosted Capsule Pill Container */}
         <nav
           aria-label={t('প্রধান নেভিগেশন', 'Primary navigation')}
-          className="relative flex items-center gap-0.5 p-1 rounded-full border campus-theme-transition"
-          style={{
-            backgroundColor: 'var(--campus-capsule-bg)',
-            borderColor: 'var(--campus-capsule-border)',
-          }}
+          className="relative flex items-center gap-0.5 h-9 p-1 rounded-full border campus-glass-capsule campus-theme-transition"
         >
           {renderCapsulePill(
             'overview',
@@ -433,7 +460,7 @@ export function TopNavBar({
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 4, scale: 0.97 }}
                   transition={{ duration: 0.16, ease: 'easeOut' }}
-                  className="absolute left-0 top-full mt-2.5 w-60 rounded-2xl border p-1.5 shadow-xl z-50 campus-glass-nav"
+                  className="absolute left-0 top-full mt-2.5 w-60 rounded-2xl border p-1.5 z-50 campus-glass-popover"
                 >
                   <button
                     type="button"
@@ -518,7 +545,7 @@ export function TopNavBar({
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 4, scale: 0.97 }}
                   transition={{ duration: 0.16, ease: 'easeOut' }}
-                  className="absolute left-0 top-full mt-2.5 w-52 rounded-2xl border p-1.5 shadow-xl z-50 campus-glass-nav"
+                  className="absolute left-0 top-full mt-2.5 w-52 rounded-2xl border p-1.5 z-50 campus-glass-popover"
                 >
                   <button
                     type="button"
@@ -558,6 +585,25 @@ export function TopNavBar({
                     <PackageSearch className="w-4 h-4 shrink-0 opacity-80" />
                     <span>{t('হারানো ও পাওয়া', 'Lost & Found')}</span>
                   </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => navigateAndClose('complaint-box')}
+                    className="campus-theme-transition w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-left cursor-pointer active:scale-[0.99]"
+                    style={{
+                      backgroundColor:
+                        activeTab === 'complaint-box'
+                          ? 'var(--campus-accent-soft)'
+                          : 'transparent',
+                      color:
+                        activeTab === 'complaint-box'
+                          ? 'var(--campus-accent-text)'
+                          : 'var(--campus-text)',
+                    }}
+                  >
+                    <MessageSquareWarning className="w-4 h-4 shrink-0 opacity-80" />
+                    <span>{t('অভিযোগ বক্স', 'Complaint Box')}</span>
+                  </button>
                 </motion.div>
               )}
             </AnimatePresence>
@@ -593,7 +639,7 @@ export function TopNavBar({
             type="button"
             onClick={() => navigateAndClose('assistant')}
             data-preserve-surface={activeTab === 'assistant' ? 'true' : undefined}
-            className="campus-theme-transition inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98]"
+            className="campus-theme-transition inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-full border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer active:scale-[0.98] hover:brightness-95 dark:hover:brightness-110"
             style={
               activeTab === 'assistant'
                 ? {
@@ -622,12 +668,7 @@ export function TopNavBar({
               aria-expanded={openDropdown === 'profile'}
               aria-haspopup="menu"
               aria-label={t('প্রোফাইল ও সেটিংস', 'Profile & Settings')}
-              className="campus-theme-transition inline-flex items-center gap-2 pl-1 pr-2.5 py-1 rounded-full border text-xs font-medium cursor-pointer active:scale-[0.98]"
-              style={{
-                backgroundColor: 'var(--campus-surface)',
-                borderColor: 'var(--campus-border)',
-                color: 'var(--campus-text)',
-              }}
+              className="campus-theme-transition campus-nav-control inline-flex items-center justify-center gap-2 h-9 pl-1.5 pr-2.5 rounded-full border text-xs font-medium cursor-pointer active:scale-[0.98]"
             >
               <AvatarBadge
                 name={profile.full_name}
@@ -652,7 +693,7 @@ export function TopNavBar({
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 4, scale: 0.97 }}
                   transition={{ duration: 0.16, ease: 'easeOut' }}
-                  className="absolute right-0 top-full mt-2.5 w-72 rounded-2xl border p-2 shadow-xl z-50 campus-glass-nav space-y-2"
+                  className="absolute right-0 top-full mt-2.5 w-72 rounded-2xl border p-2 z-50 campus-glass-popover space-y-2"
                 >
                   <div
                     className="px-2.5 py-2 rounded-xl border"
@@ -773,12 +814,12 @@ export function TopNavBar({
       </div>
 
       {/* Compact Mobile Top Bar */}
-      <div className="flex lg:hidden h-12 px-3.5 border-b campus-glass-nav campus-theme-transition items-center justify-between gap-2">
+      <div className="flex lg:hidden h-13 px-3.5 border-b campus-glass-nav campus-theme-transition items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={onOpenMobileDrawer}
-            className="p-1.5 rounded-lg hover:bg-slate-100/70 cursor-pointer"
+            className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
             style={{ color: 'var(--campus-text)' }}
             aria-label={t('মেনু খুলুন', 'Open navigation menu')}
           >
@@ -787,15 +828,9 @@ export function TopNavBar({
           <button
             type="button"
             onClick={() => navigateAndClose('overview')}
-            className="flex items-center gap-1.5 min-w-0 cursor-pointer"
+            className="flex items-center gap-2 min-w-0 cursor-pointer"
           >
-            <span
-              data-preserve-surface="true"
-              className="w-6 h-6 rounded-lg text-white flex items-center justify-center font-display font-bold text-xs shrink-0"
-              style={{ backgroundColor: 'var(--campus-accent)' }}
-            >
-              C
-            </span>
+            <BspiCrestBadge size="sm" />
             <span
               className="font-display font-bold text-sm tracking-tight truncate"
               style={{ color: 'var(--campus-text)' }}
@@ -803,7 +838,7 @@ export function TopNavBar({
               CampusOS
             </span>
             <span
-              className="hidden sm:inline-flex px-1.5 py-0.5 rounded-full text-[10px] font-semibold border whitespace-nowrap"
+              className="hidden sm:inline-flex px-2 py-0.5 rounded-full text-[10px] font-semibold border whitespace-nowrap"
               style={{
                 backgroundColor: 'var(--campus-accent-soft)',
                 borderColor: 'var(--campus-accent-border)',
@@ -946,6 +981,7 @@ export function MobileFloatingDock({
       active:
         activeTab === 'notes' ||
         activeTab === 'lost-found' ||
+        activeTab === 'complaint-box' ||
         (fourthTab.id !== 'student-directory' &&
           (activeTab === 'student-directory' ||
             activeTab === 'teacher-directory' ||

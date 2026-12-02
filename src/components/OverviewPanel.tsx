@@ -10,6 +10,7 @@ import {
   GraduationCap,
   Library,
   MessageSquare,
+  MessageSquareWarning,
   PackageSearch,
   Plus,
   Sparkles,
@@ -524,6 +525,15 @@ export function OverviewPanel({
               <span>{t('আমার বায়োডাটা', 'My Bio-Data')}</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => onNavigate('complaint-box')}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50/75 text-emerald-900 text-xs sm:text-sm font-semibold hover:bg-emerald-100/80 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <MessageSquareWarning className="w-4 h-4 text-emerald-700" />
+            <span>{t('অভিযোগ বক্স', 'Complaint Box')}</span>
+          </button>
         </div>
       </motion.section>
 
@@ -1039,6 +1049,26 @@ export function OverviewPanel({
                 </p>
               </div>
               <ArrowRight className="w-4 h-4 text-blue-700 group-hover:translate-x-0.5 transition-transform shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigate('complaint-box')}
+              className="campus-spotlight-card overflow-hidden group sm:col-span-2 text-left p-4 rounded-2xl bg-emerald-50/55 border border-emerald-200/80 hover:border-emerald-300 hover:bg-emerald-50/85 transition-all duration-150 active:scale-[0.98] flex items-center justify-between gap-3 cursor-pointer"
+            >
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-emerald-800 flex items-center gap-1.5">
+                  <MessageSquareWarning className="w-3.5 h-3.5 shrink-0" />
+                  <span>{t('ডিজিটাল অভিযোগ ও পরামর্শ বক্স', 'Digital Complaint & Suggestion Box')}</span>
+                </p>
+                <p className="mt-1 text-xs text-slate-600 truncate">
+                  {t(
+                    'পরিচয় গোপন রেখে সরাসরি অ্যাডমিনকে অভিযোগ বা পরামর্শ পাঠান ও ট্র্যাক করুন',
+                    'Submit anonymously to Admins and track status by ID',
+                  )}
+                </p>
+              </div>
+              <ArrowRight className="w-4 h-4 text-emerald-700 group-hover:translate-x-0.5 transition-transform shrink-0" />
             </button>
           </div>
 

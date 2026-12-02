@@ -13,6 +13,7 @@ import {
   Megaphone,
   Menu,
   MessageSquare,
+  MessageSquareWarning,
   PackageSearch,
   RefreshCw,
   ShieldCheck,
@@ -95,8 +96,10 @@ import { AdminPanel } from './components/AdminPanel';
 import { AssistantPanel } from './components/AssistantPanel';
 import { NotesPanel } from './components/NotesPanel';
 import { LostFoundPanel } from './components/LostFoundPanel';
+import { ComplaintBoxPanel } from './components/ComplaintBoxPanel';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAComponents';
 import {
+  BspiCrestBadge,
   MobileFloatingDock,
   ThemeSwitcher,
   TopNavBar,
@@ -240,6 +243,13 @@ function getRoleNavItems(
       label: t('হারানো ও পাওয়া', 'Lost & Found'),
       shortLabel: t('হারানো', 'Lost'),
       icon: PackageSearch,
+      section: 'resources',
+    },
+    {
+      id: 'complaint-box',
+      label: t('অভিযোগ বক্স', 'Complaint Box'),
+      shortLabel: t('অভিযোগ', 'Complaint'),
+      icon: MessageSquareWarning,
       section: 'resources',
     },
   ];
@@ -2138,9 +2148,7 @@ export default function App() {
               >
                 <div className="px-5 h-14 border-b border-slate-200 flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
-                    <div className="w-7 h-7 rounded-lg bg-blue-700 text-white flex items-center justify-center font-display font-bold text-sm">
-                      C
-                    </div>
+                    <BspiCrestBadge size="sm" />
                     <span className="font-display font-bold text-base text-slate-900">
                       CampusOS
                     </span>
@@ -2256,6 +2264,7 @@ export default function App() {
                 (trustedRole === 'admin' || trustedRole === 'manager') && (
                 <AdminPanel
                   profile={profile}
+                  isStrictAdmin={trustedRole === 'admin'}
                   accessToken={accessToken}
                   notices={notices}
                   routines={routines}
@@ -2323,6 +2332,13 @@ export default function App() {
                   items={lostFound}
                   loading={serverLoading}
                   onRefresh={refreshLostFoundOnly}
+                />
+              )}
+
+              {activeTab === 'complaint-box' && (
+                <ComplaintBoxPanel
+                  profile={profile}
+                  studentRecord={myStudentRecord}
                 />
               )}
             </motion.div>

@@ -59,7 +59,7 @@ import {
 } from '../lib/i18n';
 import { AvatarBadge } from './BioDataModal';
 import { PWAInstallButton } from './PWAComponents';
-import { ThemeSwitcher } from './TopNavShell';
+import { ThemeSwitcher, BspiCrestBadge } from './TopNavShell';
 import { useToast } from './ToastProvider';
 
 type SignupAccountCategory = 'student' | 'teacher';
@@ -491,9 +491,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
 
           <div className="relative z-10 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-blue-700 text-white flex items-center justify-center font-display font-bold text-sm shadow-xs">
-                C
-              </div>
+              <BspiCrestBadge size="md" />
               <span className="font-display font-bold text-lg tracking-tight text-slate-900 whitespace-nowrap">
                 CampusOS
               </span>

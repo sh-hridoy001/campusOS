@@ -14,10 +14,14 @@
   --campus-bg: #F8FAFC;
   --campus-mesh-1: rgba(5, 150, 105, 0.065);
   --campus-mesh-2: rgba(15, 23, 42, 0.03);
-  --campus-nav-bg: rgba(255, 255, 255, 0.78);
-  --campus-nav-border: rgba(226, 232, 240, 0.9);
-  --campus-capsule-bg: rgba(241, 245, 249, 0.9);
-  --campus-capsule-border: rgba(226, 232, 240, 0.95);
+  --campus-nav-bg: rgba(255, 255, 255, 0.58);
+  --campus-nav-border: rgba(255, 255, 255, 0.45);
+  --campus-popover-bg: rgba(255, 255, 255, 0.86);
+  --campus-capsule-bg: rgba(255, 255, 255, 0.40);
+  --campus-capsule-border: rgba(15, 23, 42, 0.08);
+  --campus-capsule-hover: rgba(15, 23, 42, 0.055);
+  --campus-control-bg: rgba(255, 255, 255, 0.52);
+  --campus-control-hover: rgba(255, 255, 255, 0.82);
   --campus-active-pill: #0F172A;
   --campus-active-pill-text: #FFFFFF;
   --campus-surface: #FFFFFF;
@@ -45,10 +49,14 @@
   --campus-bg: #0B0F19;
   --campus-mesh-1: rgba(99, 102, 241, 0.14);
   --campus-mesh-2: rgba(56, 189, 248, 0.07);
-  --campus-nav-bg: rgba(30, 41, 59, 0.7);
-  --campus-nav-border: rgba(71, 85, 105, 0.55);
-  --campus-capsule-bg: rgba(15, 23, 42, 0.74);
-  --campus-capsule-border: rgba(51, 65, 85, 0.75);
+  --campus-nav-bg: rgba(15, 23, 42, 0.58);
+  --campus-nav-border: rgba(255, 255, 255, 0.12);
+  --campus-popover-bg: rgba(15, 23, 42, 0.88);
+  --campus-capsule-bg: rgba(255, 255, 255, 0.05);
+  --campus-capsule-border: rgba(255, 255, 255, 0.10);
+  --campus-capsule-hover: rgba(255, 255, 255, 0.09);
+  --campus-control-bg: rgba(255, 255, 255, 0.06);
+  --campus-control-hover: rgba(255, 255, 255, 0.12);
   --campus-active-pill: #FFFFFF;
   --campus-active-pill-text: #0F172A;
   --campus-surface: #111827;
@@ -76,10 +84,14 @@
   --campus-bg: #F5F2EB;
   --campus-mesh-1: rgba(180, 83, 9, 0.055);
   --campus-mesh-2: rgba(24, 24, 27, 0.035);
-  --campus-nav-bg: rgba(250, 248, 244, 0.82);
-  --campus-nav-border: rgba(214, 208, 194, 0.92);
-  --campus-capsule-bg: rgba(232, 225, 211, 0.82);
-  --campus-capsule-border: rgba(214, 206, 189, 0.95);
+  --campus-nav-bg: rgba(255, 255, 255, 0.58);
+  --campus-nav-border: rgba(255, 255, 255, 0.45);
+  --campus-popover-bg: rgba(250, 248, 244, 0.90);
+  --campus-capsule-bg: rgba(255, 255, 255, 0.40);
+  --campus-capsule-border: rgba(24, 24, 27, 0.08);
+  --campus-capsule-hover: rgba(24, 24, 27, 0.055);
+  --campus-control-bg: rgba(255, 255, 255, 0.52);
+  --campus-control-hover: rgba(255, 255, 255, 0.84);
   --campus-active-pill: #18181B;
   --campus-active-pill-text: #FFFFFF;
   --campus-surface: #FFFFFF;
@@ -107,10 +119,14 @@
   --campus-bg: #F0FDFA;
   --campus-mesh-1: rgba(13, 148, 136, 0.075);
   --campus-mesh-2: rgba(19, 78, 74, 0.04);
-  --campus-nav-bg: rgba(255, 255, 255, 0.8);
-  --campus-nav-border: rgba(153, 246, 228, 0.72);
-  --campus-capsule-bg: rgba(204, 251, 241, 0.75);
-  --campus-capsule-border: rgba(153, 246, 228, 0.85);
+  --campus-nav-bg: rgba(255, 255, 255, 0.58);
+  --campus-nav-border: rgba(255, 255, 255, 0.45);
+  --campus-popover-bg: rgba(255, 255, 255, 0.88);
+  --campus-capsule-bg: rgba(255, 255, 255, 0.40);
+  --campus-capsule-border: rgba(15, 41, 40, 0.08);
+  --campus-capsule-hover: rgba(13, 148, 136, 0.075);
+  --campus-control-bg: rgba(255, 255, 255, 0.54);
+  --campus-control-hover: rgba(255, 255, 255, 0.85);
   --campus-active-pill: #134E4A;
   --campus-active-pill-text: #FFFFFF;
   --campus-surface: #FFFFFF;
@@ -138,10 +154,14 @@
   --campus-bg: #09090B;
   --campus-mesh-1: rgba(16, 185, 129, 0.11);
   --campus-mesh-2: rgba(161, 161, 170, 0.05);
-  --campus-nav-bg: rgba(24, 24, 27, 0.76);
-  --campus-nav-border: rgba(63, 63, 70, 0.72);
-  --campus-capsule-bg: rgba(9, 9, 11, 0.78);
-  --campus-capsule-border: rgba(63, 63, 70, 0.75);
+  --campus-nav-bg: rgba(15, 23, 42, 0.58);
+  --campus-nav-border: rgba(255, 255, 255, 0.12);
+  --campus-popover-bg: rgba(24, 24, 27, 0.90);
+  --campus-capsule-bg: rgba(255, 255, 255, 0.05);
+  --campus-capsule-border: rgba(255, 255, 255, 0.10);
+  --campus-capsule-hover: rgba(255, 255, 255, 0.09);
+  --campus-control-bg: rgba(255, 255, 255, 0.06);
+  --campus-control-hover: rgba(255, 255, 255, 0.12);
   --campus-active-pill: #FFFFFF;
   --campus-active-pill-text: #09090B;
   --campus-surface: #18181B;
@@ -169,10 +189,14 @@
   --campus-bg: #F8FAFC;
   --campus-mesh-1: rgba(29, 78, 216, 0.065);
   --campus-mesh-2: rgba(30, 58, 138, 0.04);
-  --campus-nav-bg: rgba(255, 255, 255, 0.8);
-  --campus-nav-border: rgba(203, 213, 225, 0.85);
-  --campus-capsule-bg: rgba(226, 232, 240, 0.78);
-  --campus-capsule-border: rgba(203, 213, 225, 0.9);
+  --campus-nav-bg: rgba(255, 255, 255, 0.58);
+  --campus-nav-border: rgba(255, 255, 255, 0.45);
+  --campus-popover-bg: rgba(255, 255, 255, 0.88);
+  --campus-capsule-bg: rgba(255, 255, 255, 0.40);
+  --campus-capsule-border: rgba(15, 23, 42, 0.08);
+  --campus-capsule-hover: rgba(29, 78, 216, 0.065);
+  --campus-control-bg: rgba(255, 255, 255, 0.54);
+  --campus-control-hover: rgba(255, 255, 255, 0.85);
   --campus-active-pill: #1E3A8A;
   --campus-active-pill-text: #FFFFFF;
   --campus-surface: #FFFFFF;
@@ -254,8 +278,38 @@
 .campus-glass-nav {
   background-color: var(--campus-nav-bg);
   border-color: var(--campus-nav-border);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.12);
+}
+
+.campus-glass-popover {
+  background-color: var(--campus-popover-bg);
+  border-color: var(--campus-nav-border);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  box-shadow: 0 14px 36px -12px rgba(0, 0, 0, 0.18);
+}
+
+.campus-glass-capsule {
+  background-color: var(--campus-capsule-bg);
+  border-color: var(--campus-capsule-border);
+  backdrop-filter: blur(10px) saturate(140%);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+}
+
+.campus-capsule-tab:not([data-active="true"]):hover {
+  background-color: var(--campus-capsule-hover);
+}
+
+.campus-nav-control {
+  background-color: var(--campus-control-bg);
+  border-color: var(--campus-nav-border);
+  color: var(--campus-text);
+}
+
+.campus-nav-control:hover {
+  background-color: var(--campus-control-hover);
 }
 
 /* Cursor-Tracking Spotlight Glow Effect (Fine-Pointer Desktop Only) */
