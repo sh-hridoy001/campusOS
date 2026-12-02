@@ -59,6 +59,7 @@ import {
 } from '../lib/i18n';
 import { AvatarBadge } from './BioDataModal';
 import { PWAInstallButton } from './PWAComponents';
+import { ThemeSwitcher } from './TopNavShell';
 import { useToast } from './ToastProvider';
 
 type SignupAccountCategory = 'student' | 'teacher';
@@ -375,11 +376,16 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
           );
         }
 
-        // Save full bio-data profile document in database (public + private/info for students)
+        // Save full bio-data profile document in database (smart match & merge with existing directory entry)
         if (accountCategory === 'student') {
+          const signupToken = await credential.user.getIdToken().catch(() => undefined);
           await upsertStudentDirectoryRecord({
-            studentId: credential.user.uid,
+            fallbackStudentId: credential.user.uid,
             actorUid: credential.user.uid,
+            linkUid: credential.user.uid,
+            matchExisting: true,
+            mergeMode: 'preserve_existing',
+            accessToken: signupToken,
             publicData: {
               full_name: cleanName,
               roll_number: rollNumber,
@@ -474,12 +480,13 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-screen grid lg:grid-cols-2 items-stretch bg-slate-50 relative overflow-hidden">
+      <div className="min-h-screen grid lg:grid-cols-2 items-stretch relative overflow-hidden">
         {/* Left Form Panel */}
-        <div className="relative flex flex-col justify-between px-6 py-8 sm:px-12 lg:px-14 xl:px-16 bg-white/95 backdrop-blur-md border-r border-slate-200/80 overflow-y-auto">
+        <div className="relative flex flex-col justify-between px-6 py-8 sm:px-12 lg:px-14 xl:px-16 bg-white/95 backdrop-blur-md border-r border-slate-200/80 overflow-y-auto campus-theme-transition">
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -top-28 -left-28 w-96 h-96 rounded-full bg-blue-600/[0.06] blur-3xl animate-mesh-drift"
+            className="pointer-events-none absolute -top-28 -left-28 w-96 h-96 rounded-full blur-3xl animate-mesh-drift"
+            style={{ backgroundColor: 'var(--campus-accent-soft)' }}
           />
 
           <div className="relative z-10 flex items-center justify-between gap-3">
@@ -492,6 +499,7 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
               </span>
             </div>
             <div className="flex items-center gap-2">
+              <ThemeSwitcher compact align="right" />
               <PWAInstallButton compact />
               <LanguageToggle compact />
               <a
@@ -1285,7 +1293,10 @@ export function AuthScreen({ onProfileCreated }: AuthScreenProps) {
         </div>
 
         {/* Right Architectural Showcase with Academic Hero Card */}
-        <div className="hidden lg:flex relative overflow-hidden bg-slate-900 items-end">
+        <div
+          data-dark-showcase="true"
+          className="hidden lg:flex relative overflow-hidden bg-slate-900 items-end"
+        >
           {!imgFailed ? (
             <img
               src="/src/assets/images/campus_architecture_hero_1795622865695.jpg"

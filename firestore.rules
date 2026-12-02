@@ -330,6 +330,7 @@ service cloud.firestore {
           'blood_group',
           'bio',
           'photo_url',
+          'linked_uid',
           'created_by',
           'created_at'
         ])
@@ -347,8 +348,16 @@ service cloud.firestore {
         && (!('blood_group' in data) || (data.blood_group is string && data.blood_group.size() <= 10))
         && (!('bio' in data) || (data.bio is string && data.bio.size() <= 500))
         && (!('photo_url' in data) || isValidProfilePhoto(data.photo_url))
+        && (!('linked_uid' in data) || data.linked_uid == '' || isValidId(data.linked_uid))
         && isValidId(data.created_by)
         && data.created_at is timestamp;
+    }
+
+    function isLinkedStudent(studentId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/campus_students/$(studentId))
+        && ('linked_uid' in get(/databases/$(database)/documents/campus_students/$(studentId)).data)
+        && get(/databases/$(database)/documents/campus_students/$(studentId)).data.linked_uid == request.auth.uid;
     }
 
     function isValidStudentPrivateInfo(data) {
@@ -456,30 +465,87 @@ service cloud.firestore {
         && isValidCampusStudent(incoming())
         && incoming().created_by == request.auth.uid
         && incoming().created_at == request.time
-        && (isManagerOrAdmin() || isOwner(studentId));
+        && (
+          isManagerOrAdmin()
+          || (
+            isOwner(studentId)
+            && (!('linked_uid' in incoming()) || incoming().linked_uid == '' || incoming().linked_uid == request.auth.uid)
+          )
+        );
 
       allow update: if isSignedIn()
         && isValidId(studentId)
         && isValidCampusStudent(incoming())
         && incoming().created_by == existing().created_by
         && incoming().created_at == existing().created_at
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'full_name',
-          'roll_number',
-          'registration_number',
-          'department',
-          'shift',
-          'semester',
-          'batch',
-          'section',
-          'contact_email',
-          'phone',
-          'session',
-          'blood_group',
-          'bio',
-          'photo_url'
-        ])
-        && (isManagerOrAdmin() || isOwner(studentId));
+        && (
+          (
+            isManagerOrAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'full_name',
+              'roll_number',
+              'registration_number',
+              'department',
+              'shift',
+              'semester',
+              'batch',
+              'section',
+              'contact_email',
+              'phone',
+              'session',
+              'blood_group',
+              'bio',
+              'photo_url',
+              'linked_uid'
+            ])
+          )
+          || (
+            (isOwner(studentId) || ('linked_uid' in existing() && existing().linked_uid == request.auth.uid))
+            && (
+              (!('linked_uid' in existing()) && !('linked_uid' in incoming()))
+              || (('linked_uid' in incoming()) && incoming().linked_uid == request.auth.uid)
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'full_name',
+              'roll_number',
+              'registration_number',
+              'department',
+              'shift',
+              'semester',
+              'batch',
+              'section',
+              'contact_email',
+              'phone',
+              'session',
+              'blood_group',
+              'bio',
+              'photo_url',
+              'linked_uid'
+            ])
+          )
+          || (
+            (!('linked_uid' in existing()) || existing().linked_uid == '')
+            && ('linked_uid' in incoming())
+            && incoming().linked_uid == request.auth.uid
+            && incoming().roll_number == existing().roll_number
+            && incoming().department == existing().department
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'linked_uid',
+              'full_name',
+              'registration_number',
+              'shift',
+              'semester',
+              'batch',
+              'section',
+              'contact_email',
+              'phone',
+              'session',
+              'blood_group',
+              'bio',
+              'photo_url'
+            ])
+          )
+        );
 
       allow delete: if isSignedIn()
         && isValidId(studentId)
@@ -489,7 +555,7 @@ service cloud.firestore {
         allow get: if isSignedIn()
           && isValidId(studentId)
           && infoId == 'info'
-          && (isManagerOrAdmin() || isTeacher() || isOwner(studentId));
+          && (isManagerOrAdmin() || isTeacher() || isOwner(studentId) || isLinkedStudent(studentId));
         allow list: if isSignedIn()
           && isValidId(studentId)
           && (isManagerOrAdmin() || isTeacher() || isOwner(studentId));
@@ -500,7 +566,7 @@ service cloud.firestore {
           && isValidStudentPrivateInfo(incoming())
           && incoming().created_by == request.auth.uid
           && incoming().created_at == request.time
-          && (isManagerOrAdmin() || isOwner(studentId));
+          && (isManagerOrAdmin() || isOwner(studentId) || isLinkedStudent(studentId));
 
         allow update: if isSignedIn()
           && isValidId(studentId)
@@ -516,7 +582,7 @@ service cloud.firestore {
             'bio',
             'updated_at'
           ])
-          && (isManagerOrAdmin() || isOwner(studentId));
+          && (isManagerOrAdmin() || isOwner(studentId) || isLinkedStudent(studentId));
 
         allow delete: if isSignedIn()
           && isValidId(studentId)

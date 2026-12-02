@@ -117,7 +117,8 @@ export function BioDataModal({
     (viewerRole === 'admin' ||
       viewerRole === 'manager' ||
       viewerRole === 'teacher' ||
-      studentId === viewerUid);
+      studentId === viewerUid ||
+      target.record.linked_uid === viewerUid);
 
   useEffect(() => {
     if (!isStudent || !studentId || !canViewStudentPII) {

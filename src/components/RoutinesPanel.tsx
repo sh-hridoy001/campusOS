@@ -793,7 +793,7 @@ export function RoutinesPanel({
       </AnimatePresence>
 
       {/* Filter Bar */}
-      <div className="bg-white/90 backdrop-blur-md border border-slate-200/90 rounded-xl shadow-xs p-4 space-y-3">
+      <div className="campus-spotlight-card overflow-hidden bg-white/90 backdrop-blur-md border border-slate-200/90 rounded-xl shadow-xs p-4 space-y-3 campus-theme-transition">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           {/* Day Segmented Tabs */}
           <div className="flex items-center gap-1 p-1 bg-slate-100/90 rounded-lg overflow-x-auto no-scrollbar">
@@ -945,7 +945,7 @@ export function RoutinesPanel({
           <RoutinesSkeleton />
         </div>
       ) : filteredRoutines.length === 0 ? (
-        <div className="bg-white/90 backdrop-blur-md border border-slate-200/90 rounded-xl shadow-xs p-12 text-center">
+        <div className="campus-spotlight-card overflow-hidden bg-white/90 backdrop-blur-md border border-slate-200/90 rounded-xl shadow-xs p-12 text-center campus-theme-transition">
           <CalendarDays className="w-8 h-8 text-slate-300 mx-auto mb-3" />
           <p className="text-base font-semibold text-slate-900">
             {t('এই ফিল্টারে কোনো ক্লাস পাওয়া যায়নি', 'No classes match this filter')}
@@ -982,7 +982,7 @@ export function RoutinesPanel({
             return (
               <section
                 key={dayLabel}
-                className={`bg-white/90 backdrop-blur-md border rounded-xl shadow-xs overflow-hidden transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md hover:shadow-blue-950/[0.045] hover:border-blue-300/80 ${
+                className={`campus-spotlight-card bg-white/90 backdrop-blur-md border rounded-xl shadow-xs overflow-hidden transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md hover:shadow-blue-950/[0.045] hover:border-blue-300/80 ${
                   isToday ? 'border-blue-300' : 'border-slate-200/90'
                 }`}
               >
@@ -1086,7 +1086,7 @@ export function RoutinesPanel({
           })}
         </div>
       ) : (
-        <div className="bg-white/90 backdrop-blur-md border border-slate-200/90 rounded-xl shadow-xs overflow-hidden">
+        <div className="campus-spotlight-card bg-white/90 backdrop-blur-md border border-slate-200/90 rounded-xl shadow-xs overflow-hidden campus-theme-transition">
           {/* Desktop Table */}
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse">

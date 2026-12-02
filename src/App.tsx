@@ -97,6 +97,11 @@ import { NotesPanel } from './components/NotesPanel';
 import { LostFoundPanel } from './components/LostFoundPanel';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAComponents';
 import {
+  MobileFloatingDock,
+  ThemeSwitcher,
+  TopNavBar,
+} from './components/TopNavShell';
+import {
   LanguageToggle,
   localizeDepartment,
   localizeRole,
@@ -238,16 +243,6 @@ function getRoleNavItems(
       section: 'resources',
     },
   ];
-}
-
-function getMobileBottomTabs(role: UserRole): ActiveTab[] {
-  if (role === 'admin' || role === 'manager') {
-    return ['admin-panel', 'overview', 'student-directory', 'teacher-directory', 'notices'];
-  }
-  if (role === 'teacher') {
-    return ['teacher-panel', 'overview', 'student-directory', 'teacher-directory', 'routines'];
-  }
-  return ['overview', 'routines', 'student-directory', 'teacher-directory', 'assistant'];
 }
 
 function safeHandleFirestoreError(
@@ -705,10 +700,12 @@ export default function App() {
           const data = d.data();
           const parsedDept = parseBspiDepartmentStrict(data.department);
           if (!parsedDept.value) continue;
+          const rawRoll = String(data.roll_number ?? '').trim();
+          if (!rawRoll || rawRoll === 'নিবন্ধিত') continue;
           items.push({
             id: d.id,
             full_name: String(data.full_name ?? ''),
-            roll_number: String(data.roll_number ?? ''),
+            roll_number: rawRoll,
             registration_number:
               typeof data.registration_number === 'string'
                 ? data.registration_number
@@ -731,6 +728,10 @@ export default function App() {
             bio: typeof data.bio === 'string' ? data.bio : undefined,
             photo_url:
               typeof data.photo_url === 'string' ? data.photo_url : undefined,
+            linked_uid:
+              typeof data.linked_uid === 'string' && data.linked_uid
+                ? data.linked_uid
+                : undefined,
             created_by: String(data.created_by ?? ''),
             created_at: timestampToIso(data.created_at),
           });
@@ -855,175 +856,77 @@ export default function App() {
     setDirectoryProfilesLoaded(true);
   }, [firebaseUser, profile, trustedRole]);
 
-  // Automatically sync signed-up portal student/teacher accounts into PII-free directory collections
+  // Automatically sync verified portal teacher accounts into campus_faculty (never create placeholder 'নিবন্ধিত' student cards)
   useEffect(() => {
     if (!firebaseUser || !profile || campusDirectoryLoading) return;
+    if (trustedRole !== 'admin' || !directoryProfilesLoaded) return;
 
-    if (trustedRole === 'admin') {
-      if (!directoryProfilesLoaded) return;
-
-      const storageKey = `campusos_autosynced_v1_${profile.uid}`;
-      let syncedSet = new Set<string>();
-      try {
-        const raw = window.localStorage.getItem(storageKey);
-        if (raw) {
-          const arr = JSON.parse(raw);
-          if (Array.isArray(arr)) {
-            syncedSet = new Set(arr.filter((x): x is string => typeof x === 'string'));
-          }
+    const storageKey = `campusos_autosynced_faculty_v1_${profile.uid}`;
+    let syncedSet = new Set<string>();
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) {
+          syncedSet = new Set(arr.filter((x): x is string => typeof x === 'string'));
         }
-      } catch {
-        // Ignore storage restrictions
       }
-
-      const existingStudentIds = new Set(campusStudents.map((s) => s.id));
-      const existingFacultyIds = new Set(campusFaculty.map((f) => f.id));
-
-      const missingStudents = directoryProfiles.filter((m) => {
-        if (m.role !== 'student' || m.status === 'disabled') return false;
-        if (
-          m.uid === profile.uid ||
-          m.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL
-        ) {
-          return false;
-        }
-        if (
-          existingStudentIds.has(m.uid) ||
-          existingFacultyIds.has(m.uid) ||
-          syncedSet.has(m.uid)
-        ) {
-          return false;
-        }
-        return parseBspiDepartmentStrict(m.department).value !== null;
-      });
-
-      const missingFaculty = directoryProfiles.filter((m) => {
-        if (m.role !== 'teacher' || m.status === 'disabled') return false;
-        if (existingFacultyIds.has(m.uid) || syncedSet.has(m.uid)) return false;
-        return parseBspiDepartmentStrict(m.department).value !== null;
-      });
-
-      if (missingStudents.length === 0 && missingFaculty.length === 0) return;
-
-      let cancelled = false;
-      void (async () => {
-        try {
-          const batch = writeBatch(db);
-          const newlyHandled: string[] = [];
-
-          for (const member of missingStudents.slice(0, 100)) {
-            const dept = parseBspiDepartmentStrict(member.department).value;
-            if (!dept) continue;
-            batch.set(doc(db, 'campus_students', member.uid), {
-              full_name: member.full_name.trim().slice(0, 120) || 'BSPI শিক্ষার্থী',
-              roll_number: 'নিবন্ধিত',
-              department: dept,
-              shift: member.shift ?? '1st Shift',
-              semester: member.semester ?? '1st Semester',
-              batch: '',
-              section: '',
-              created_by: profile.uid,
-              created_at: serverTimestamp(),
-            });
-            if (member.email) {
-              batch.set(doc(db, 'campus_students', member.uid, 'private', 'info'), {
-                contact_email: member.email.slice(0, 160),
-                created_by: profile.uid,
-                created_at: serverTimestamp(),
-              });
-            }
-            newlyHandled.push(member.uid);
-          }
-
-          for (const member of missingFaculty.slice(0, 200)) {
-            const dept = parseBspiDepartmentStrict(member.department).value;
-            if (!dept) continue;
-            batch.set(doc(db, 'campus_faculty', member.uid), {
-              full_name: member.full_name.trim().slice(0, 120) || 'BSPI শিক্ষক',
-              designation: 'Instructor',
-              department: dept,
-              shift: member.shift ?? '1st Shift',
-              contact_phone: '',
-              contact_email: member.email.slice(0, 160),
-              verification_status: 'verified',
-              created_by: profile.uid,
-              created_at: serverTimestamp(),
-            });
-            newlyHandled.push(member.uid);
-          }
-
-          if (newlyHandled.length > 0 && !cancelled) {
-            await batch.commit();
-            try {
-              const merged = new Set([...syncedSet, ...newlyHandled]);
-              window.localStorage.setItem(
-                storageKey,
-                JSON.stringify(Array.from(merged)),
-              );
-            } catch {
-              // Ignore storage restrictions
-            }
-          }
-        } catch (err) {
-          console.warn('Could not auto-sync portal accounts into campus directory:', err);
-        }
-      })();
-
-      return () => {
-        cancelled = true;
-      };
+    } catch {
+      // Ignore storage restrictions
     }
 
-    if (trustedRole === 'student') {
-      const sessionKey = `campusos_self_dir_synced_${profile.uid}`;
-      try {
-        if (window.sessionStorage.getItem(sessionKey)) return;
-      } catch {
-        // Ignore
-      }
-      const parsedDept = parseBspiDepartmentStrict(profile.department).value;
-      if (!parsedDept) return;
+    const existingFacultyIds = new Set(campusFaculty.map((f) => f.id));
+    const missingFaculty = directoryProfiles.filter((m) => {
+      if (m.role !== 'teacher' || m.status === 'disabled') return false;
+      if (existingFacultyIds.has(m.uid) || syncedSet.has(m.uid)) return false;
+      return parseBspiDepartmentStrict(m.department).value !== null;
+    });
 
-      void (async () => {
-        try {
-          const [selfStudentSnap, selfFacultySnap] = await Promise.all([
-            getDoc(doc(db, 'campus_students', profile.uid)),
-            getDoc(doc(db, 'campus_faculty', profile.uid)),
-          ]);
-          if (!selfStudentSnap.exists() && !selfFacultySnap.exists()) {
-            await upsertStudentDirectoryRecord({
-              studentId: profile.uid,
-              actorUid: profile.uid,
-              publicData: {
-                full_name: profile.full_name.trim().slice(0, 120) || 'BSPI শিক্ষার্থী',
-                roll_number: 'নিবন্ধিত',
-                department: parsedDept,
-                shift: profile.shift ?? '1st Shift',
-                semester: profile.semester ?? '1st Semester',
-                batch: '',
-                section: '',
-                session: '',
-                photo_url: '',
-              },
-              privateData: {
-                registration_number: '',
-                contact_email: profile.email,
-                phone: '',
-                blood_group: '',
-                bio: '',
-              },
-            });
-          }
+    if (missingFaculty.length === 0) return;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const batch = writeBatch(db);
+        const newlyHandled: string[] = [];
+
+        for (const member of missingFaculty.slice(0, 200)) {
+          const dept = parseBspiDepartmentStrict(member.department).value;
+          if (!dept) continue;
+          batch.set(doc(db, 'campus_faculty', member.uid), {
+            full_name: member.full_name.trim().slice(0, 120) || 'BSPI শিক্ষক',
+            designation: 'Instructor',
+            department: dept,
+            shift: member.shift ?? '1st Shift',
+            contact_phone: '',
+            contact_email: member.email.slice(0, 160),
+            verification_status: 'verified',
+            created_by: profile.uid,
+            created_at: serverTimestamp(),
+          });
+          newlyHandled.push(member.uid);
+        }
+
+        if (newlyHandled.length > 0 && !cancelled) {
+          await batch.commit();
           try {
-            window.sessionStorage.setItem(sessionKey, '1');
+            const merged = new Set([...syncedSet, ...newlyHandled]);
+            window.localStorage.setItem(
+              storageKey,
+              JSON.stringify(Array.from(merged)),
+            );
           } catch {
-            // Ignore
+            // Ignore storage restrictions
           }
-        } catch (err) {
-          console.warn('Could not register student entry in campus_students:', err);
         }
-      })();
-    }
+      } catch (err) {
+        console.warn('Could not auto-sync portal teacher accounts into campus directory:', err);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [
     firebaseUser,
     profile,
@@ -1031,7 +934,6 @@ export default function App() {
     campusDirectoryLoading,
     directoryProfilesLoaded,
     directoryProfiles,
-    campusStudents,
     campusFaculty,
   ]);
 
@@ -1123,16 +1025,14 @@ export default function App() {
         profilePayload.shift = onboardTeacherShift;
       }
 
-      try {
-        await setDoc(doc(db, 'profiles', firebaseUser.uid), profilePayload);
-      } catch (firestoreErr) {
-        handleFirestoreError(firestoreErr, OperationType.CREATE, profilePath);
-      }
-
       if (onboardCategory === 'student') {
         await upsertStudentDirectoryRecord({
-          studentId: firebaseUser.uid,
+          fallbackStudentId: firebaseUser.uid,
           actorUid: firebaseUser.uid,
+          linkUid: firebaseUser.uid,
+          matchExisting: true,
+          mergeMode: 'preserve_existing',
+          accessToken,
           publicData: {
             full_name: cleanName,
             roll_number: onboardRoll,
@@ -1152,7 +1052,15 @@ export default function App() {
             bio: onboardBio,
           },
         });
-      } else {
+      }
+
+      try {
+        await setDoc(doc(db, 'profiles', firebaseUser.uid), profilePayload);
+      } catch (firestoreErr) {
+        handleFirestoreError(firestoreErr, OperationType.CREATE, profilePath);
+      }
+
+      if (onboardCategory !== 'student') {
         try {
           await setDoc(doc(db, 'campus_faculty', firebaseUser.uid), {
             full_name: cleanName,
@@ -1312,9 +1220,9 @@ export default function App() {
     () => getRoleNavItems(trustedRole, t),
     [trustedRole, t],
   );
-  const mobileBottomTabs = useMemo(
-    () => getMobileBottomTabs(trustedRole),
-    [trustedRole],
+  const urgentCount = useMemo(
+    () => notices.filter((n) => n.is_urgent).length,
+    [notices],
   );
 
   useEffect(() => {
@@ -1348,7 +1256,7 @@ export default function App() {
 
   if (booting) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6">
+      <div className="min-h-screen flex items-center justify-center p-6">
         <div className="w-full max-w-sm bg-white/85 backdrop-blur-md border border-slate-200 rounded-xl p-6 space-y-4">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-lg bg-blue-700 text-white flex items-center justify-center font-display font-bold shrink-0">
@@ -1374,7 +1282,7 @@ export default function App() {
 
   if (profileLoading && !needsOnboarding && !profile) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6">
+      <div className="min-h-screen flex items-center justify-center p-6">
         <div className="w-full max-w-sm bg-white/85 backdrop-blur-md border border-slate-200 rounded-xl p-6 space-y-3 text-center">
           <div className="w-9 h-9 rounded-lg bg-blue-700 text-white flex items-center justify-center font-display font-bold mx-auto">
             C
@@ -1395,7 +1303,7 @@ export default function App() {
 
   if (needsOnboarding || !profile) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4 sm:p-6">
+      <div className="min-h-screen flex items-center justify-center p-4 sm:p-6">
         <form
           onSubmit={handleCompleteOnboarding}
           className="w-full max-w-xl bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl shadow-xs p-5 sm:p-7 space-y-4"
@@ -1420,7 +1328,10 @@ export default function App() {
                 )}
               </p>
             </div>
-            <LanguageToggle compact />
+            <div className="flex items-center gap-1.5 shrink-0">
+              <ThemeSwitcher compact align="right" />
+              <LanguageToggle compact />
+            </div>
           </div>
 
           {dataError && (
@@ -1931,7 +1842,7 @@ export default function App() {
     profile.email.toLowerCase() !== BOOTSTRAPPED_ADMIN_EMAIL
   ) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+      <div className="min-h-screen flex items-center justify-center p-6">
         <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-xs p-6 space-y-4 text-center">
           <div className="w-11 h-11 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center mx-auto">
             <AlertCircle className="w-5 h-5" />
@@ -1963,14 +1874,19 @@ export default function App() {
     );
   }
 
-  const myStudentRecord = campusStudents.find((s) => s.id === profile.uid);
+  const myStudentRecord =
+    campusStudents.find(
+      (s) =>
+        s.linked_uid === profile.uid &&
+        s.roll_number.trim() !== '' &&
+        s.roll_number.trim() !== 'নিবন্ধিত',
+    ) ??
+    campusStudents.find((s) => s.linked_uid === profile.uid) ??
+    campusStudents.find((s) => s.id === profile.uid);
   const myFacultyRecord = campusFaculty.find((f) => f.id === profile.uid);
   const currentUserPhoto =
     myFacultyRecord?.photo_url || myStudentRecord?.photo_url;
 
-  const currentNavLabel =
-    roleNavItems.find((item) => item.id === activeTab)?.label ??
-    t('ওভারভিউ', 'Overview');
   const managementNavItems = roleNavItems.filter(
     (item) => item.section === 'management',
   );
@@ -1996,10 +1912,10 @@ export default function App() {
     }
   };
 
-  const renderSidebarNavigation = (isMobile: boolean) => {
+  const renderMobileDrawerNavigation = () => {
     const selectTab = (tab: ActiveTab) => {
       setActiveTab(tab);
-      if (isMobile) setMobileMenuOpen(false);
+      setMobileMenuOpen(false);
     };
 
     const renderNavButton = (item: NavItemConfig) => {
@@ -2010,39 +1926,28 @@ export default function App() {
           key={item.id}
           type="button"
           onClick={() => selectTab(item.id)}
-          className={`relative w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors duration-150 whitespace-nowrap cursor-pointer active:scale-[0.98] ${
-            active
-              ? 'text-blue-800'
-              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70'
-          }`}
+          className="relative w-full flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-colors duration-150 whitespace-nowrap cursor-pointer active:scale-[0.98]"
+          style={{
+            backgroundColor: active ? 'var(--campus-accent-soft)' : 'transparent',
+            color: active
+              ? 'var(--campus-accent-text)'
+              : 'var(--campus-text-secondary)',
+          }}
         >
-          {active && !isMobile && (
-            <motion.span
-              layoutId="desktop-nav-active"
-              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-              className="absolute inset-0 rounded-lg bg-blue-50/95 border border-blue-200/70 shadow-2xs"
-              aria-hidden="true"
-            />
-          )}
-          {active && isMobile && (
-            <span
-              className="absolute inset-0 rounded-lg bg-blue-50/95 border border-blue-200/70"
-              aria-hidden="true"
-            />
-          )}
-          <Icon
-            className={`relative z-10 w-4 h-4 shrink-0 transition-colors duration-150 ${
-              active ? 'text-blue-700' : 'text-slate-400'
-            }`}
-          />
+          <Icon className="relative z-10 w-4 h-4 shrink-0" />
           <span className="relative z-10 truncate">{item.label}</span>
+          {item.id === 'notices' && urgentCount > 0 && (
+            <span
+              data-preserve-surface="true"
+              className="ml-auto w-2 h-2 rounded-full bg-red-500 animate-pulse"
+            />
+          )}
         </button>
       );
     };
 
     return (
       <nav className="flex-1 p-3 space-y-5 overflow-y-auto">
-        {/* 1. Administration / Management (Admin & Teacher only; hidden for Students) */}
         {managementNavItems.length > 0 && (
           <div className="space-y-1">
             <p className="px-3 text-[11px] font-semibold text-slate-400 tracking-wide">
@@ -2052,7 +1957,6 @@ export default function App() {
           </div>
         )}
 
-        {/* 2. Campus */}
         <div className="space-y-1">
           <p className="px-3 text-[11px] font-semibold text-slate-400 tracking-wide">
             {t('ক্যাম্পাস', 'Campus')}
@@ -2060,7 +1964,6 @@ export default function App() {
           {campusNavItems.map(renderNavButton)}
         </div>
 
-        {/* 3. Campus Directory (Expandable Menu with Students & Teachers) */}
         <div className="space-y-1">
           <p className="px-3 text-[11px] font-semibold text-slate-400 tracking-wide">
             {t('ক্যাম্পাস ডিরেক্টরি', 'Campus Directory')}
@@ -2069,7 +1972,7 @@ export default function App() {
             type="button"
             aria-expanded={directoryMenuOpen}
             onClick={() => setDirectoryMenuOpen((prev) => !prev)}
-            className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+            className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
               isDirectorySubActive
                 ? 'bg-slate-100/90 text-slate-900'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/70'
@@ -2099,7 +2002,6 @@ export default function App() {
           )}
         </div>
 
-        {/* 4. Resources */}
         <div className="space-y-1">
           <p className="px-3 text-[11px] font-semibold text-slate-400 tracking-wide">
             {t('রিসোর্স ও সহায়তা', 'Resources & Tools')}
@@ -2110,15 +2012,18 @@ export default function App() {
     );
   };
 
-  const renderSidebarAccount = (isMobile: boolean) => (
+  const renderMobileDrawerAccount = () => (
     <div className="p-3.5 border-t border-slate-200/80 space-y-2">
-      <p className="px-1 text-[11px] font-semibold text-slate-400 tracking-wide">
-        {t('অ্যাকাউন্ট', 'Account')}
-      </p>
+      <div className="flex items-center justify-between gap-2 px-1">
+        <p className="text-[11px] font-semibold text-slate-400 tracking-wide">
+          {t('অ্যাকাউন্ট', 'Account')}
+        </p>
+        <PWAInstallButton compact />
+      </div>
       <button
         type="button"
         onClick={() => {
-          if (isMobile) setMobileMenuOpen(false);
+          setMobileMenuOpen(false);
           setProfileModalOpen(true);
         }}
         className="w-full flex items-center gap-2.5 text-left p-2 rounded-xl hover:bg-slate-100/80 transition-colors cursor-pointer"
@@ -2143,7 +2048,7 @@ export default function App() {
         <button
           type="button"
           onClick={() => {
-            if (isMobile) setMobileMenuOpen(false);
+            setMobileMenuOpen(false);
             setProfileModalOpen(true);
           }}
           className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
@@ -2154,7 +2059,7 @@ export default function App() {
         <button
           type="button"
           onClick={() => {
-            if (isMobile) setMobileMenuOpen(false);
+            setMobileMenuOpen(false);
             openMyBioCard();
           }}
           className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
@@ -2164,41 +2069,55 @@ export default function App() {
         </button>
       </div>
 
-      <button
-        type="button"
-        onClick={() => void handleSignOut()}
-        className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 transition-all duration-150 active:scale-[0.98] cursor-pointer"
-      >
-        <LogOut className="w-3.5 h-3.5" />
-        <span>{t('লগ আউট', 'Sign Out')}</span>
-      </button>
+      <div className="grid grid-cols-2 gap-1.5">
+        <button
+          type="button"
+          onClick={() => {
+            void handleSyncWorkspace();
+            setMobileMenuOpen(false);
+          }}
+          disabled={workspaceLoading}
+          className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+        >
+          <RefreshCw
+            className={`w-3.5 h-3.5 ${workspaceLoading ? 'animate-spin' : ''}`}
+          />
+          <span>{t('রিফ্রেশ', 'Refresh')}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => void handleSignOut()}
+          className="inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 transition-all duration-150 active:scale-[0.98] cursor-pointer"
+        >
+          <LogOut className="w-3.5 h-3.5" />
+          <span>{t('লগ আউট', 'Sign Out')}</span>
+        </button>
+      </div>
     </div>
   );
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-screen flex">
-        {/* Desktop Sidebar */}
-        <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 bg-white/95 backdrop-blur-md border-r border-slate-200/80 sticky top-0 h-screen">
-          <div className="px-5 h-16 border-b border-slate-200/80 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="w-7 h-7 rounded-lg bg-blue-700 text-white flex items-center justify-center font-display font-bold text-sm">
-                C
-              </div>
-              <span className="font-display font-bold text-base tracking-tight text-slate-900 whitespace-nowrap">
-                CampusOS
-              </span>
-            </div>
-            <span className="text-[11px] font-semibold text-blue-800 whitespace-nowrap">
-              {localizeRole(trustedRole, lang)}
-            </span>
-          </div>
+      <div className="min-h-screen flex flex-col">
+        <OfflineIndicator />
 
-          {renderSidebarNavigation(false)}
-          {renderSidebarAccount(false)}
-        </aside>
+        {/* Sticky Floating Top Pill Navigation Bar (Desktop) & Compact Header (Mobile) */}
+        <TopNavBar
+          profile={profile}
+          trustedRole={trustedRole}
+          activeTab={activeTab}
+          currentUserPhoto={currentUserPhoto}
+          urgentCount={urgentCount}
+          workspaceLoading={workspaceLoading}
+          onSelectTab={setActiveTab}
+          onOpenMobileDrawer={() => setMobileMenuOpen(true)}
+          onOpenProfile={() => setProfileModalOpen(true)}
+          onOpenBioCard={openMyBioCard}
+          onSyncWorkspace={() => void handleSyncWorkspace()}
+          onSignOut={() => void handleSignOut()}
+        />
 
-        {/* Mobile Drawer Sidebar */}
+        {/* Mobile Slide-Out Navigation Drawer */}
         <AnimatePresence>
           {mobileMenuOpen && (
             <div className="fixed inset-0 z-50 lg:hidden flex">
@@ -2207,15 +2126,15 @@ export default function App() {
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.16 }}
-                className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
+                className="fixed inset-0 bg-slate-900/45 backdrop-blur-xs"
                 onClick={() => setMobileMenuOpen(false)}
               />
               <motion.aside
                 initial={{ x: '-100%' }}
                 animate={{ x: 0 }}
                 exit={{ x: '-100%' }}
-                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                className="relative w-72 max-w-[82vw] bg-white h-full flex flex-col border-r border-slate-200 z-10 shadow-xl"
+                transition={{ duration: 0.2, ease: 'easeOut' }}
+                className="relative w-72 max-w-[84vw] bg-white h-full flex flex-col border-r border-slate-200 z-10 shadow-xl"
               >
                 <div className="px-5 h-14 border-b border-slate-200 flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
@@ -2229,277 +2148,195 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setMobileMenuOpen(false)}
-                    className="p-2 rounded-lg text-slate-500 hover:bg-slate-100"
+                    className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
                     aria-label="Close navigation menu"
                   >
                     <X className="w-5 h-5" />
                   </button>
                 </div>
 
-                {renderSidebarNavigation(true)}
-                {renderSidebarAccount(true)}
+                {renderMobileDrawerNavigation()}
+                {renderMobileDrawerAccount()}
               </motion.aside>
             </div>
           )}
         </AnimatePresence>
 
         {/* Main Content Viewport */}
-        <div className="flex-1 min-w-0 flex flex-col">
-          <OfflineIndicator />
-          {/* Top Bar */}
-          <header className="h-14 lg:h-16 bg-white/85 backdrop-blur-md border-b border-slate-200/80 px-4 sm:px-8 flex items-center justify-between gap-4 sticky top-0 z-20">
-            <div className="flex items-center gap-3 min-w-0">
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(true)}
-                className="lg:hidden p-2 rounded-lg text-slate-600 hover:bg-slate-100"
-                aria-label="Open navigation menu"
-              >
-                <Menu className="w-5 h-5" />
-              </button>
-              <div className="flex items-center gap-2 text-sm text-slate-500 truncate">
-                <span className="font-medium text-slate-400">BSPI Kaptai</span>
-                <span aria-hidden="true">/</span>
-                <span className="font-semibold text-slate-900 truncate">
-                  {currentNavLabel}
-                </span>
-              </div>
+        <main className="flex-1 px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 pb-24 lg:pb-12 max-w-7xl w-full mx-auto">
+          {dataError && (
+            <div className="mb-6 p-4 rounded-xl border border-red-200 bg-red-50 text-red-800 text-sm flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <span>{dataError}</span>
             </div>
+          )}
 
-            <div className="flex items-center gap-2 shrink-0">
-              <PWAInstallButton compact />
-              <LanguageToggle compact />
-              <button
-                type="button"
-                onClick={() => setProfileModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <UserCircle2 className="w-3.5 h-3.5 text-blue-700" />
-                <span className="hidden sm:inline">
-                  {t('আমার প্রোফাইল', 'My Profile')}
-                </span>
-                <span className="sm:hidden">{t('প্রোফাইল', 'Profile')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleSyncWorkspace()}
-                disabled={workspaceLoading}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-all duration-150 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
-              >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 ${workspaceLoading ? 'animate-spin' : ''}`}
-                />
-                <span className="hidden sm:inline">
-                  {t('রিফ্রেশ', 'Refresh')}
-                </span>
-              </button>
-            </div>
-          </header>
-
-          {/* Main Workspace */}
-          <main className="flex-1 p-4 sm:p-8 pb-20 lg:pb-8 max-w-7xl w-full mx-auto">
-            {dataError && (
-              <div className="mb-6 p-4 rounded-xl border border-red-200 bg-red-50 text-red-800 text-sm flex items-start gap-2.5">
-                <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                <span>{dataError}</span>
+          {myFacultyRecord?.verification_status === 'pending' &&
+            trustedRole === 'student' && (
+              <div className="mb-6 p-4 rounded-xl border border-blue-200 bg-blue-50/80 text-blue-950 text-xs sm:text-sm flex items-start gap-2.5">
+                <UserCheck className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold">
+                    {t(
+                      'আপনার শিক্ষক প্রোফাইল ও বায়োডাটা ডাটাবেসে সংরক্ষিত হয়েছে',
+                      'Your faculty profile & bio-data have been saved',
+                    )}
+                  </p>
+                  <p className="text-xs text-blue-800 mt-0.5">
+                    {t(
+                      'ক্যাম্পাস অ্যাডমিন অনুমোদন করলে আপনার জন্য পূর্ণ শিক্ষক প্যানেল (নোটিশ পোস্ট ও ক্লাস রুটিন) সক্রিয় হবে। ততক্ষণ পর্যন্ত ক্যাম্পাস ডিরেক্টরিতে আপনার প্রোফাইল দৃশ্যমান থাকবে।',
+                      'Your full Faculty Panel (posting notices & class routines) will unlock once approved by a Campus Admin. Meanwhile, your profile is listed in the Campus Directory.',
+                    )}
+                  </p>
+                </div>
               </div>
             )}
 
-            {myFacultyRecord?.verification_status === 'pending' &&
-              trustedRole === 'student' && (
-                <div className="mb-6 p-4 rounded-xl border border-blue-200 bg-blue-50/80 text-blue-950 text-xs sm:text-sm flex items-start gap-2.5">
-                  <UserCheck className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-semibold">
-                      {t(
-                        'আপনার শিক্ষক প্রোফাইল ও বায়োডাটা ডাটাবেসে সংরক্ষিত হয়েছে',
-                        'Your faculty profile & bio-data have been saved',
-                      )}
-                    </p>
-                    <p className="text-xs text-blue-800 mt-0.5">
-                      {t(
-                        'ক্যাম্পাস অ্যাডমিন অনুমোদন করলে আপনার জন্য পূর্ণ শিক্ষক প্যানেল (নোটিশ পোস্ট ও ক্লাস রুটিন) সক্রিয় হবে। ততক্ষণ পর্যন্ত ক্যাম্পাস ডিরেক্টরিতে আপনার প্রোফাইল দৃশ্যমান থাকবে।',
-                        'Your full Faculty Panel (posting notices & class routines) will unlock once approved by a Campus Admin. Meanwhile, your profile is listed in the Campus Directory.',
-                      )}
-                    </p>
-                  </div>
-                </div>
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={activeTab}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2, ease: 'easeOut' }}
+            >
+              {activeTab === 'overview' && (
+                <OverviewPanel
+                  profile={profile}
+                  accessToken={accessToken}
+                  notices={notices}
+                  routines={routines}
+                  notes={notes}
+                  lostFound={lostFound}
+                  campusStudents={campusStudents}
+                  campusFaculty={campusFaculty}
+                  onNavigate={setActiveTab}
+                  onQuickPromptAssistant={handleQuickPromptAssistant}
+                  onToggleBookmark={handleToggleBookmark}
+                  onOpenProfile={() => setProfileModalOpen(true)}
+                />
               )}
 
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={activeTab}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-              >
-                {activeTab === 'overview' && (
-                  <OverviewPanel
-                    profile={profile}
-                    accessToken={accessToken}
-                    notices={notices}
-                    routines={routines}
-                    notes={notes}
-                    lostFound={lostFound}
-                    campusStudents={campusStudents}
-                    campusFaculty={campusFaculty}
-                    onNavigate={setActiveTab}
-                    onQuickPromptAssistant={handleQuickPromptAssistant}
-                    onToggleBookmark={handleToggleBookmark}
-                    onOpenProfile={() => setProfileModalOpen(true)}
-                  />
-                )}
-
-                {activeTab === 'student-directory' && (
-                  <StudentDirectoryPanel
-                    profile={profile}
-                    campusStudents={campusStudents}
-                    loading={campusDirectoryLoading}
-                    onNavigate={setActiveTab}
-                    onSelectBioTarget={setSelectedBioTarget}
-                  />
-                )}
-
-                {activeTab === 'teacher-directory' && (
-                  <TeacherDirectoryPanel
-                    profile={profile}
-                    campusFaculty={campusFaculty}
-                    loading={campusDirectoryLoading}
-                    onNavigate={setActiveTab}
-                    onSelectBioTarget={setSelectedBioTarget}
-                  />
-                )}
-
-                {activeTab === 'teacher-panel' && trustedRole === 'teacher' && (
-                  <TeacherPanel
-                    profile={profile}
-                    accessToken={accessToken}
-                    facultyRecord={myFacultyRecord}
-                    notices={notices}
-                    routines={routines}
-                    campusStudents={campusStudents}
-                    campusFacultyCount={campusFaculty.length}
-                    onNavigate={setActiveTab}
-                    onSelectBioTarget={setSelectedBioTarget}
-                    onRefreshNotes={refreshNotesOnly}
-                  />
-                )}
-
-                {activeTab === 'admin-panel' &&
-                  (trustedRole === 'admin' || trustedRole === 'manager') && (
-                  <AdminPanel
-                    profile={profile}
-                    accessToken={accessToken}
-                    notices={notices}
-                    routines={routines}
-                    campusStudents={campusStudents}
-                    campusFaculty={campusFaculty}
-                    directoryProfiles={directoryProfiles}
-                    onNavigate={setActiveTab}
-                    onSelectBioTarget={setSelectedBioTarget}
-                  />
-                )}
-
-                {activeTab === 'notices' && (
-                  <NoticesPanel
-                    profile={profile}
-                    accessToken={accessToken}
-                    notices={notices}
-                    loading={firestoreLoading}
-                  />
-                )}
-
-                {activeTab === 'routines' && (
-                  <RoutinesPanel
-                    profile={profile}
-                    routines={routines}
-                    loading={firestoreLoading}
-                    initialDepartmentFilter={routineDeptPrefill}
-                    onClearInitialDepartment={() => setRoutineDeptPrefill(null)}
-                  />
-                )}
-
-                {activeTab === 'directory' && (
-                  <DirectoryPanel
-                    profile={profile}
-                    onNavigateWithDepartment={handleNavigateWithDepartment}
-                  />
-                )}
-
-                {activeTab === 'assistant' && (
-                  <AssistantPanel
-                    profile={profile}
-                    accessToken={accessToken}
-                    notices={notices}
-                    routines={routines}
-                    initialPrompt={assistantInitialPrompt}
-                    onClearInitialPrompt={() => setAssistantInitialPrompt(null)}
-                  />
-                )}
-
-                {activeTab === 'notes' && (
-                  <NotesPanel
-                    profile={profile}
-                    accessToken={accessToken}
-                    notes={notes}
-                    loading={serverLoading}
-                    onRefresh={refreshNotesOnly}
-                    initialDepartmentFilter={notesDeptPrefill}
-                    onClearInitialDepartment={() => setNotesDeptPrefill(null)}
-                  />
-                )}
-
-                {activeTab === 'lost-found' && (
-                  <LostFoundPanel
-                    profile={profile}
-                    accessToken={accessToken}
-                    items={lostFound}
-                    loading={serverLoading}
-                    onRefresh={refreshLostFoundOnly}
-                  />
-                )}
-              </motion.div>
-            </AnimatePresence>
-          </main>
-        </div>
-
-        {/* Mobile Bottom Navigation Bar */}
-        <nav
-          aria-label="Mobile quick navigation"
-          className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-14 bg-white/95 backdrop-blur-md border-t border-slate-200/80 grid grid-cols-5"
-        >
-          {mobileBottomTabs.map((tabId) => {
-            const item = roleNavItems.find((n) => n.id === tabId) ?? roleNavItems[0];
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors duration-150 whitespace-nowrap cursor-pointer active:scale-95 ${
-                  active ? 'text-blue-700' : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="mobile-tab-indicator"
-                    transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                    className="absolute top-0 inset-x-4 h-0.5 rounded-full bg-blue-700"
-                    aria-hidden="true"
-                  />
-                )}
-                <Icon
-                  className={`w-4 h-4 shrink-0 ${
-                    active ? 'text-blue-700' : 'text-slate-400'
-                  }`}
+              {activeTab === 'student-directory' && (
+                <StudentDirectoryPanel
+                  profile={profile}
+                  campusStudents={campusStudents}
+                  loading={campusDirectoryLoading}
+                  onNavigate={setActiveTab}
+                  onSelectBioTarget={setSelectedBioTarget}
                 />
-                <span>{item.shortLabel}</span>
-              </button>
-            );
-          })}
-        </nav>
+              )}
+
+              {activeTab === 'teacher-directory' && (
+                <TeacherDirectoryPanel
+                  profile={profile}
+                  campusFaculty={campusFaculty}
+                  loading={campusDirectoryLoading}
+                  onNavigate={setActiveTab}
+                  onSelectBioTarget={setSelectedBioTarget}
+                />
+              )}
+
+              {activeTab === 'teacher-panel' && trustedRole === 'teacher' && (
+                <TeacherPanel
+                  profile={profile}
+                  accessToken={accessToken}
+                  facultyRecord={myFacultyRecord}
+                  notices={notices}
+                  routines={routines}
+                  campusStudents={campusStudents}
+                  campusFacultyCount={campusFaculty.length}
+                  onNavigate={setActiveTab}
+                  onSelectBioTarget={setSelectedBioTarget}
+                  onRefreshNotes={refreshNotesOnly}
+                />
+              )}
+
+              {activeTab === 'admin-panel' &&
+                (trustedRole === 'admin' || trustedRole === 'manager') && (
+                <AdminPanel
+                  profile={profile}
+                  accessToken={accessToken}
+                  notices={notices}
+                  routines={routines}
+                  campusStudents={campusStudents}
+                  campusFaculty={campusFaculty}
+                  directoryProfiles={directoryProfiles}
+                  onNavigate={setActiveTab}
+                  onSelectBioTarget={setSelectedBioTarget}
+                />
+              )}
+
+              {activeTab === 'notices' && (
+                <NoticesPanel
+                  profile={profile}
+                  accessToken={accessToken}
+                  notices={notices}
+                  loading={firestoreLoading}
+                />
+              )}
+
+              {activeTab === 'routines' && (
+                <RoutinesPanel
+                  profile={profile}
+                  routines={routines}
+                  loading={firestoreLoading}
+                  initialDepartmentFilter={routineDeptPrefill}
+                  onClearInitialDepartment={() => setRoutineDeptPrefill(null)}
+                />
+              )}
+
+              {activeTab === 'directory' && (
+                <DirectoryPanel
+                  profile={profile}
+                  onNavigateWithDepartment={handleNavigateWithDepartment}
+                />
+              )}
+
+              {activeTab === 'assistant' && (
+                <AssistantPanel
+                  profile={profile}
+                  accessToken={accessToken}
+                  notices={notices}
+                  routines={routines}
+                  initialPrompt={assistantInitialPrompt}
+                  onClearInitialPrompt={() => setAssistantInitialPrompt(null)}
+                />
+              )}
+
+              {activeTab === 'notes' && (
+                <NotesPanel
+                  profile={profile}
+                  accessToken={accessToken}
+                  notes={notes}
+                  loading={serverLoading}
+                  onRefresh={refreshNotesOnly}
+                  initialDepartmentFilter={notesDeptPrefill}
+                  onClearInitialDepartment={() => setNotesDeptPrefill(null)}
+                />
+              )}
+
+              {activeTab === 'lost-found' && (
+                <LostFoundPanel
+                  profile={profile}
+                  accessToken={accessToken}
+                  items={lostFound}
+                  loading={serverLoading}
+                  onRefresh={refreshLostFoundOnly}
+                />
+              )}
+            </motion.div>
+          </AnimatePresence>
+        </main>
+
+        {/* Compact Mobile Floating Bottom Dock */}
+        <MobileFloatingDock
+          trustedRole={trustedRole}
+          activeTab={activeTab}
+          urgentCount={urgentCount}
+          onSelectTab={setActiveTab}
+          onOpenMobileDrawer={() => setMobileMenuOpen(true)}
+        />
 
         <BioDataModal
           target={selectedBioTarget}

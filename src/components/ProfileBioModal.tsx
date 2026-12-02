@@ -158,7 +158,8 @@ export function ProfileBioModal({
   useEffect(() => {
     if (!open || bioType !== 'student') return;
     let cancelled = false;
-    void fetchStudentPrivateInfo(profile.uid)
+    const targetStudentId = existingStudent?.id ?? profile.uid;
+    void fetchStudentPrivateInfo(targetStudentId)
       .then((priv) => {
         if (cancelled || !priv) return;
         if (priv.registration_number !== undefined) {
@@ -181,7 +182,7 @@ export function ProfileBioModal({
     return () => {
       cancelled = true;
     };
-  }, [open, bioType, profile.uid]);
+  }, [open, bioType, existingStudent?.id, profile.uid]);
 
   if (!open) return null;
 
@@ -246,9 +247,17 @@ export function ProfileBioModal({
 
       // 2. Create or update bio-data profile in campus_students (+ private/info) / campus_faculty
       if (bioType === 'student') {
+        const hasRealExisting =
+          Boolean(existingStudent) &&
+          existingStudent!.roll_number.trim() !== '' &&
+          existingStudent!.roll_number.trim() !== 'নিবন্ধিত';
         await upsertStudentDirectoryRecord({
-          studentId: profile.uid,
+          studentId: hasRealExisting ? existingStudent!.id : undefined,
+          fallbackStudentId: profile.uid,
           actorUid: profile.uid,
+          linkUid: profile.uid,
+          matchExisting: !hasRealExisting,
+          mergeMode: hasRealExisting ? 'overwrite' : 'preserve_existing',
           publicData: {
             full_name: cleanName,
             roll_number: rollNumber,

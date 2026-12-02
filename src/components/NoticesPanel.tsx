@@ -465,7 +465,7 @@ export function NoticesPanel({
       </div>
 
       {/* Category Filter Strip, Sort & Search */}
-      <div className="bg-white/90 backdrop-blur-md border border-slate-200/90 rounded-xl shadow-xs p-3.5 space-y-3">
+      <div className="campus-spotlight-card overflow-hidden bg-white/90 backdrop-blur-md border border-slate-200/90 rounded-xl shadow-xs p-3.5 space-y-3 campus-theme-transition">
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div className="flex items-center gap-1 p-1 bg-slate-100/90 rounded-lg overflow-x-auto no-scrollbar">
             {filterTabs.map((tab) => {
@@ -528,6 +528,13 @@ export function NoticesPanel({
                   urgentOnly ? 'text-red-600' : 'text-slate-400'
                 }`}
               />
+              {urgentCount > 0 && (
+                <span
+                  data-preserve-surface="true"
+                  className="w-1.5 h-1.5 rounded-full bg-red-600 animate-pulse shrink-0"
+                  aria-hidden="true"
+                />
+              )}
               <span>
                 {t('জরুরি', 'Urgent')} ({urgentCount})
               </span>
@@ -573,7 +580,7 @@ export function NoticesPanel({
             exit={{ opacity: 0, y: -6 }}
             transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
             onSubmit={handleCreateNotice}
-            className="bg-white/95 backdrop-blur-md border border-slate-200 rounded-xl shadow-xs p-5 space-y-4"
+            className="campus-spotlight-card overflow-hidden bg-white/95 backdrop-blur-md border border-slate-200 rounded-xl shadow-xs p-5 space-y-4 campus-theme-transition"
           >
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-slate-900">
@@ -765,7 +772,7 @@ export function NoticesPanel({
       {loading ? (
         <NoticesSkeleton />
       ) : filteredNotices.length === 0 ? (
-        <div className="bg-white/90 backdrop-blur-md border border-slate-200/90 rounded-xl p-10 text-center">
+        <div className="campus-spotlight-card overflow-hidden bg-white/90 backdrop-blur-md border border-slate-200/90 rounded-xl p-10 text-center campus-theme-transition">
           <p className="text-base font-semibold text-slate-900">
             {hasActiveFilter
               ? t('মিলে যায় এমন কোনো নোটিশ পাওয়া যায়নি', 'No matching notices found')
@@ -836,7 +843,7 @@ export function NoticesPanel({
             return (
               <article
                 key={notice.id}
-                className={`bg-white/90 backdrop-blur-md border rounded-xl p-6 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md ${
+                className={`campus-spotlight-card overflow-hidden bg-white/90 backdrop-blur-md border rounded-xl p-6 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md ${
                   notice.is_urgent
                     ? 'border-red-300/90 hover:border-red-400 hover:shadow-red-950/[0.05]'
                     : 'border-slate-200/90 hover:border-blue-300/80 hover:shadow-blue-950/[0.045]'
@@ -847,7 +854,12 @@ export function NoticesPanel({
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs mb-1.5 tabular-nums">
                       {notice.is_urgent && (
                         <>
-                          <span className="inline-flex items-center gap-1 font-semibold text-red-700">
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-red-700">
+                            <span
+                              data-preserve-surface="true"
+                              className="w-1.5 h-1.5 rounded-full bg-red-600 animate-pulse shrink-0"
+                              aria-hidden="true"
+                            />
                             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                             {t('জরুরি', 'Urgent')}
                           </span>

@@ -36,6 +36,7 @@ import {
   localizeShift,
   useLanguage,
 } from '../lib/i18n';
+import { deduplicateStudentDirectoryRecords } from '../lib/studentMerge';
 
 interface StudentDirectoryPanelProps {
   profile: UserProfile;
@@ -46,15 +47,6 @@ interface StudentDirectoryPanelProps {
 }
 
 type ViewMode = 'card' | 'table';
-
-const DEPT_TECH_CODE: Record<BspiDepartmentName, string> = {
-  'Computer Science & Technology': '85',
-  'Electrical Technology': '67',
-  'Mechanical Technology': '70',
-  'Automobile Technology': '62',
-  'Construction Technology': '88',
-  'Civil (Wood) Technology': '65',
-};
 
 export function StudentDirectoryPanel({
   profile,
@@ -90,38 +82,43 @@ export function StudentDirectoryPanel({
     };
   }, [deptFilter, shiftFilter, semesterFilter, sectionFilter, batchFilter]);
 
+  const validStudents = useMemo(
+    () => deduplicateStudentDirectoryRecords(campusStudents),
+    [campusStudents],
+  );
+
   const deptCounts = useMemo(() => {
     const map = new Map<BspiDepartmentName, number>();
     for (const d of BSPI_DEPARTMENTS) map.set(d, 0);
-    for (const s of campusStudents) {
+    for (const s of validStudents) {
       if (map.has(s.department)) {
         map.set(s.department, (map.get(s.department) ?? 0) + 1);
       }
     }
     return map;
-  }, [campusStudents]);
+  }, [validStudents]);
 
   const batchOptions = useMemo(() => {
     const set = new Set<string>();
-    for (const s of campusStudents) {
+    for (const s of validStudents) {
       const val = (s.batch || s.session || '').trim();
       if (val) set.add(val);
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  }, [campusStudents]);
+  }, [validStudents]);
 
   const sectionOptions = useMemo(() => {
     const set = new Set<string>();
-    for (const s of campusStudents) {
+    for (const s of validStudents) {
       const val = (s.section || '').trim();
       if (val) set.add(val);
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [campusStudents]);
+  }, [validStudents]);
 
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return campusStudents
+    return validStudents
       .filter((s) => {
         if (deptFilter !== 'All' && s.department !== deptFilter) return false;
         if (semesterFilter !== 'All' && s.semester !== semesterFilter) return false;
@@ -144,7 +141,7 @@ export function StudentDirectoryPanel({
         a.roll_number.localeCompare(b.roll_number, undefined, { numeric: true }),
       );
   }, [
-    campusStudents,
+    validStudents,
     deptFilter,
     semesterFilter,
     shiftFilter,
@@ -247,7 +244,7 @@ export function StudentDirectoryPanel({
             </span>
           </div>
           <span className="text-xs font-mono font-semibold text-slate-600 tabular-nums">
-            {t(`মোট ${campusStudents.length} জন`, `${campusStudents.length} Total`)}
+            {t(`মোট ${validStudents.length} জন`, `${validStudents.length} Total`)}
           </span>
         </div>
 
@@ -261,7 +258,7 @@ export function StudentDirectoryPanel({
                 : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
             }`}
           >
-            {t('সকল টেকনোলজি', 'All Technologies')} ({campusStudents.length})
+            {t('সকল টেকনোলজি', 'All Technologies')} ({validStudents.length})
           </button>
           {BSPI_DEPARTMENTS.map((dept) => {
             const count = deptCounts.get(dept) ?? 0;
@@ -277,7 +274,7 @@ export function StudentDirectoryPanel({
                     : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50 hover:border-slate-300'
                 }`}
               >
-                {localizeDepartment(dept, lang)} ({DEPT_TECH_CODE[dept]}) · {count}
+                {localizeDepartment(dept, lang)} ({count})
               </button>
             );
           })}

@@ -2411,5 +2411,79 @@ export function createExpressApp(deps: ServerDeps = {}) {
     },
   );
 
+  // 5. Authenticated unlinked student lookup by registration number + department (+ shift)
+  app.post(
+    '/api/students/lookup-match',
+    requireFirebaseAuth,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const { registrationNumber, department, shift } = (req.body ?? {}) as {
+        registrationNumber?: unknown;
+        department?: unknown;
+        shift?: unknown;
+      };
+      if (
+        typeof registrationNumber !== 'string' ||
+        !registrationNumber.trim() ||
+        typeof department !== 'string' ||
+        !(BSPI_DEPARTMENTS_LIST as readonly string[]).includes(department)
+      ) {
+        res.json({ matchedStudentId: null });
+        return;
+      }
+
+      const normReg = registrationNumber.trim().replace(/\s+/g, '').toLowerCase();
+      const targetShift = typeof shift === 'string' ? shift.trim() : '';
+
+      try {
+        const snap = await adminDb
+          .collection('campus_students')
+          .where('department', '==', department)
+          .get();
+
+        let fallbackMatchId: string | null = null;
+        for (const studentDoc of snap.docs) {
+          const data = studentDoc.data() ?? {};
+          const existingLink =
+            typeof data.linked_uid === 'string' ? data.linked_uid.trim() : '';
+          if (existingLink && existingLink !== req.authUser!.uid) {
+            continue;
+          }
+
+          let candidateReg =
+            typeof data.registration_number === 'string'
+              ? data.registration_number.trim().replace(/\s+/g, '').toLowerCase()
+              : '';
+          if (!candidateReg) {
+            const privSnap = await studentDoc.ref
+              .collection('private')
+              .doc('info')
+              .get();
+            if (privSnap.exists) {
+              const privReg = privSnap.data()?.registration_number;
+              if (typeof privReg === 'string') {
+                candidateReg = privReg.trim().replace(/\s+/g, '').toLowerCase();
+              }
+            }
+          }
+
+          if (candidateReg && candidateReg === normReg) {
+            const docShift = typeof data.shift === 'string' ? data.shift.trim() : '';
+            if (!targetShift || docShift === targetShift) {
+              res.json({ matchedStudentId: studentDoc.id });
+              return;
+            }
+            if (!fallbackMatchId) {
+              fallbackMatchId = studentDoc.id;
+            }
+          }
+        }
+
+        res.json({ matchedStudentId: fallbackMatchId });
+      } catch {
+        res.json({ matchedStudentId: null });
+      }
+    },
+  );
+
   return app;
 }

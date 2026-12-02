@@ -52,12 +52,12 @@ export function AssistantPanel({
 
   const buildWelcomeMessage = () =>
     lang === 'bn'
-      ? `হ্যালো **${profile.full_name}**! আমি **${BSPI_INSTITUTE.shortName}**-এর AI Assistant (${notices.length}টি নোটিশ ও ${routines.length}টি রুটিন স্লট যুক্ত আছে)।
+      ? `হ্যালো ${profile.full_name}! **${BSPI_INSTITUTE.shortName} AI Assistant**-এ তোমাকে স্বাগতম।
 
-**${deptLabel}**${shiftLabel ? ` (${shiftLabel}` : ''}${semLabel ? ` · ${semLabel})` : shiftLabel ? ')' : ''} নিয়ে বাংলা বা Banglish-এ সরাসরি প্রশ্ন করুন—যেমন আজকের ক্লাস, প্রবিধান ২০২২ বুকলিস্ট বা সাম্প্রতিক নোটিশ।`
-      : `Hello **${profile.full_name}**! I am the **${BSPI_INSTITUTE.shortName}** AI Assistant (${notices.length} notices and ${routines.length} routine slots loaded).
+তোমার কোনো প্রশ্ন থাকলে আমাকে করতে পারো, আমি তোমাকে সাহায্য করব।`
+      : `Hello ${profile.full_name}! Welcome to the **${BSPI_INSTITUTE.shortName} AI Assistant**.
 
-Ask me anything about **${deptLabel}**${shiftLabel ? ` (${shiftLabel}` : ''}${semLabel ? ` · ${semLabel})` : shiftLabel ? ')' : ''} — today's classes, Probidhan 2022 booklists, or recent circulars.`;
+If you have any questions, feel free to ask me and I'll help you.`;
 
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
     {
@@ -191,14 +191,14 @@ Ask me anything about **${deptLabel}**${shiftLabel ? ` (${shiftLabel}` : ''}${se
   const suggestedQuestions =
     lang === 'bn'
       ? [
-          `${deptLabel}${shiftLabel ? ` (${shiftLabel})` : ''}-এ এই সপ্তাহে আমার কী কী ক্লাস আছে?`,
-          `${deptLabel}-এর ${semLabel || '১ম সেমিস্টার'}-এর প্রবিধান ২০২২ বুকলিস্ট ও বিষয় কোড বলো।`,
-          'BSPI কাপ্তাই-তে কোন ৬টি টেকনোলজি রয়েছে এবং সাম্প্রতিক নোটিশগুলো কী কী?',
+          'কম্পিউটার সায়েন্স অ্যান্ড টেকনোলজি-এর ৬ষ্ঠ সেমিস্টার (প্রবিধান ২০২২)-এ কোন কোন বিষয়ের প্র্যাকটিক্যাল/ল্যাব আছে এবং বিষয় কোডগুলো কী?',
+          '২য় শিফটের রুটিনে কোন দিনগুলোতে টানা ক্লাস বা ল্যাব আছে এবং কোন সময়ে ব্রেক রয়েছে?',
+          'সাম্প্রতিক নোটিশগুলোর মধ্যে কোনগুলোতে জরুরি তারিখ, ফি বা বিশেষ নির্দেশনা আছে তা সংক্ষেপে জানাও।',
         ]
       : [
-          `What classes do I have this week in ${deptLabel}${shiftLabel ? ` (${shiftLabel})` : ''}?`,
-          `List the Probidhan 2022 books and subject codes for ${semLabel || '1st Semester'} in ${deptLabel}.`,
-          'Which 6 technologies are offered at BSPI Kaptai and what are the latest notices?',
+          'Which subjects in Computer Science & Technology 6th Semester (Probidhan 2022) have practical/lab classes, and what are their subject codes?',
+          'Which days in the 2nd Shift routine have back-to-back classes or labs, and when are the breaks scheduled?',
+          'Which recent notices include urgent deadlines, fees, or special instructions? Summarize them briefly.',
         ];
 
   return (
@@ -353,8 +353,8 @@ Ask me anything about **${deptLabel}**${shiftLabel ? ` (${shiftLabel}` : ''}${se
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder={t(
-              'আপনার ক্লাস রুটিন, শিফট, নোটিশ বা পড়াশোনা নিয়ে বাংলায় বা Banglish-এ লিখুন...',
-              'Ask about your class routine, shift, notices, or BTEB subjects...',
+              'যেমন: ল্যাব সাবজেক্ট, রুটিনের ফ্রি স্লট বা নোটিশের ডেডলাইন... (বাংলা বা Banglish)',
+              'e.g. lab subjects, free routine slots, or notice deadlines... (Bangla or Banglish)',
             )}
             disabled={sending}
             className="flex-1 px-4 py-2.5 text-[15px] bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700 disabled:opacity-60"

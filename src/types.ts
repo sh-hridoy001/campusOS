@@ -196,6 +196,7 @@ export interface CampusStudentRecord {
   blood_group?: string;
   bio?: string;
   photo_url?: string;
+  linked_uid?: string;
   created_by: string;
   created_at?: string;
 }

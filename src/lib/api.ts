@@ -280,3 +280,22 @@ export async function extractSheetFromImage(
     body: JSON.stringify(payload),
   });
 }
+
+export async function lookupStudentDirectoryMatch(
+  token: string,
+  payload: {
+    registrationNumber: string;
+    department: string;
+    shift?: string;
+  },
+): Promise<string | null> {
+  const data = await apiRequest<{ matchedStudentId: string | null }>(
+    '/api/students/lookup-match',
+    token,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+  return data.matchedStudentId ?? null;
+}
