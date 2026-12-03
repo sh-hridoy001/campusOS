@@ -261,3 +261,24 @@ test('StudentDirectoryPanel shows clean student counts without tech code clutter
   assert.match(rulesSource, /function isLinkedStudent\(studentId\)/);
   assert.match(rulesSource, /\!\('linked_uid' in existing\(\)\) \|\| existing\(\)\.linked_uid == ''/);
 });
+
+test('StudentDirectoryPanel implements hover-to-expand cards, kinetic typography, smooth motion & View/Edit/Delete controls', () => {
+  const dirSource = fs.readFileSync(
+    path.join(ROOT_DIR, 'src/components/StudentDirectoryPanel.tsx'),
+    'utf-8',
+  );
+  const cssSource = fs.readFileSync(path.join(ROOT_DIR, 'src/index.css'), 'utf-8');
+
+  assert.match(dirSource, /campus-student-card/);
+  assert.match(dirSource, /campus-student-expand/);
+  assert.match(dirSource, /campus-kinetic-heading/);
+  assert.match(dirSource, /campus-kinetic-name/);
+  assert.match(dirSource, /'View Details'/);
+  assert.match(dirSource, /'Edit'/);
+  assert.match(dirSource, /'Delete'/);
+  assert.match(dirSource, /deleteStudentDirectoryRecord/);
+  assert.match(dirSource, /viewport=\{\{\s*once:\s*true/);
+
+  assert.match(cssSource, /300ms\s+cubic-bezier\(0\.22,\s*1,\s*0\.36,\s*1\)/);
+  assert.match(cssSource, /prefers-reduced-motion:\s*reduce/);
+});

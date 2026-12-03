@@ -167,10 +167,8 @@ test('ComplaintBoxPanel, AdminPanel, TopNavShell, OverviewPanel, and App wire co
   assert.match(navSource, /'complaint-box'/);
   assert.match(navSource, /অভিযোগ বক্স/);
 
-  const overviewSource = readProjectFile('src/components/OverviewPanel.tsx');
-  assert.match(overviewSource, /onNavigate\('complaint-box'\)/);
-
   const appSource = readProjectFile('src/App.tsx');
   assert.match(appSource, /isStrictAdmin=\{trustedRole === 'admin'\}/);
   assert.match(appSource, /activeTab === 'complaint-box'/);
+  assert.match(appSource, /<BspiCrestBadge size="md" \/>/);
 });

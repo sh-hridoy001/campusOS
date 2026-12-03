@@ -597,6 +597,190 @@
   will-change: transform;
 }
 
+/* Hover-to-Expand Student Directory Panels */
+.campus-student-card {
+  transition:
+    transform 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 300ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+@media (hover: hover) {
+  .campus-student-card:hover {
+    transform: translateY(-2px);
+    border-color: var(--campus-accent-border);
+    box-shadow: 0 12px 28px -12px rgba(15, 23, 42, 0.14);
+  }
+}
+
+.campus-student-card[data-expanded="true"],
+.campus-student-card:focus-within {
+  border-color: var(--campus-accent-border);
+  box-shadow: 0 12px 28px -12px rgba(15, 23, 42, 0.14);
+}
+
+.campus-student-expand {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 240ms ease-out;
+}
+
+.campus-student-expand-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+@media (hover: hover) {
+  .campus-student-card:hover .campus-student-expand {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+}
+
+.campus-student-card[data-expanded="true"] .campus-student-expand,
+.campus-student-card:focus-within .campus-student-expand {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.campus-student-chevron {
+  transition:
+    transform 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 200ms ease-out;
+}
+
+@media (hover: hover) {
+  .campus-student-card:hover .campus-student-chevron {
+    transform: rotate(180deg);
+    color: var(--campus-accent-text);
+  }
+}
+
+.campus-student-card[data-expanded="true"] .campus-student-chevron,
+.campus-student-card:focus-within .campus-student-chevron {
+  transform: rotate(180deg);
+  color: var(--campus-accent-text);
+}
+
+/* Kinetic Accent & Shimmer Typography Effect */
+.campus-kinetic-heading {
+  position: relative;
+  display: inline-block;
+  color: var(--campus-text);
+  background-image: linear-gradient(
+    110deg,
+    var(--campus-text) 0%,
+    var(--campus-text) 40%,
+    var(--campus-accent-text) 50%,
+    var(--campus-text) 60%,
+    var(--campus-text) 100%
+  );
+  background-size: 230% 100%;
+  background-position: 100% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  transition:
+    background-position 620ms cubic-bezier(0.22, 1, 0.36, 1),
+    letter-spacing 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@supports (-webkit-background-clip: text) {
+  .campus-kinetic-heading:hover {
+    color: transparent;
+    background-position: 0% 0;
+  }
+}
+
+.campus-kinetic-heading::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: -4px;
+  width: 100%;
+  height: 2px;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, var(--campus-accent), transparent);
+  transform: scaleX(0.32);
+  transform-origin: left;
+  opacity: 0.72;
+  transition:
+    transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 240ms ease-out;
+}
+
+.campus-kinetic-heading:hover::after {
+  transform: scaleX(1);
+  opacity: 1;
+}
+
+.campus-kinetic-name {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  padding-bottom: 2px;
+  color: var(--campus-text);
+  background-image: linear-gradient(
+    115deg,
+    var(--campus-text) 0%,
+    var(--campus-text) 38%,
+    var(--campus-accent-text) 52%,
+    var(--campus-text) 66%,
+    var(--campus-text) 100%
+  );
+  background-size: 240% 100%;
+  background-position: 100% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  transition:
+    background-position 520ms cubic-bezier(0.22, 1, 0.36, 1),
+    letter-spacing 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 240ms ease-out;
+}
+
+.campus-kinetic-name::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 1.5px;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, var(--campus-accent), var(--campus-accent-text));
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (hover: hover) {
+  .campus-student-card:hover .campus-kinetic-name,
+  .campus-student-row:hover .campus-kinetic-name {
+    color: transparent;
+    background-position: 0% 0;
+    letter-spacing: 0.005em;
+  }
+  .campus-student-card:hover .campus-kinetic-name::after,
+  .campus-student-row:hover .campus-kinetic-name::after {
+    transform: scaleX(1);
+  }
+}
+
+.campus-student-card[data-expanded="true"] .campus-kinetic-name,
+.campus-student-card:focus-within .campus-kinetic-name {
+  color: transparent;
+  background-position: 0% 0;
+  letter-spacing: 0.005em;
+}
+
+.campus-student-card[data-expanded="true"] .campus-kinetic-name::after,
+.campus-student-card:focus-within .campus-kinetic-name::after {
+  transform: scaleX(1);
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -609,5 +793,19 @@
 
   .campus-spotlight-card::before {
     display: none;
+  }
+
+  .campus-student-card,
+  .campus-student-expand,
+  .campus-student-chevron,
+  .campus-kinetic-heading,
+  .campus-kinetic-heading::after,
+  .campus-kinetic-name,
+  .campus-kinetic-name::after {
+    transition: none !important;
+  }
+
+  .campus-student-card:hover {
+    transform: none;
   }
 }

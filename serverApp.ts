@@ -62,11 +62,70 @@ const adminDb =
     ? getFirestore(adminApp, firebaseAppletConfig.firestoreDatabaseId)
     : getFirestore(adminApp);
 
-function getGeminiClient() {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    return null;
+const PLACEHOLDER_API_KEYS = new Set([
+  'MY_GEMINI_API_KEY',
+  'MY_AI_API_KEY',
+  'YOUR_GEMINI_API_KEY',
+  'YOUR_API_KEY',
+  'REPLACE_ME',
+]);
+
+const API_KEY_ENV_ORDER = [
+  'AI_API_KEY_1',
+  'AI_API_KEY_2',
+  'AI_API_KEY_3',
+  'GEMINI_API_KEY_1',
+  'GEMINI_API_KEY_2',
+  'GEMINI_API_KEY_3',
+  'AI_API_KEY',
+  'GEMINI_API_KEY',
+] as const;
+
+export interface GeminiClientLike {
+  models: {
+    generateContent: GoogleGenAI['models']['generateContent'];
+  };
+  chats: {
+    create: GoogleGenAI['chats']['create'];
+  };
+}
+
+export interface GeminiExecutionDeps {
+  apiKeys?: string[];
+  createClient?: (apiKey: string) => GeminiClientLike;
+  retryDelayMs?: number;
+}
+
+export class MissingGeminiApiKeyError extends Error {
+  constructor() {
+    super('AI API key is not configured on the server.');
+    this.name = 'MissingGeminiApiKeyError';
   }
+}
+
+export function getConfiguredGeminiApiKeys(
+  env: Record<string, string | undefined> = process.env,
+): string[] {
+  const seen = new Set<string>();
+  const resolved: string[] = [];
+
+  for (const envName of API_KEY_ENV_ORDER) {
+    const raw = env[envName];
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim().replace(/^["']|["']$/g, '').trim();
+    if (!trimmed || PLACEHOLDER_API_KEYS.has(trimmed.toUpperCase())) {
+      continue;
+    }
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed);
+      resolved.push(trimmed);
+    }
+  }
+
+  return resolved;
+}
+
+function createGeminiClient(apiKey: string): GeminiClientLike {
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
@@ -247,7 +306,14 @@ function getErrorDetails(err: unknown): { status: number | null; text: string } 
   return { status, text: serialized };
 }
 
-function isNonRetryableGeminiError(err: unknown): boolean {
+function sanitizeErrorMessageForLog(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  return raw
+    .replace(/([?&]key=)[^&\s"']+/gi, '$1[REDACTED]')
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED_KEY]');
+}
+
+function isKeyAuthOrPermissionError(err: unknown): boolean {
   const { status, text } = getErrorDetails(err);
   const upper = text.toUpperCase();
   return (
@@ -255,8 +321,27 @@ function isNonRetryableGeminiError(err: unknown): boolean {
     status === 403 ||
     upper.includes('PERMISSION_DENIED') ||
     upper.includes('API_KEY_INVALID') ||
-    upper.includes('API KEY NOT VALID')
+    upper.includes('API KEY NOT VALID') ||
+    upper.includes('UNAUTHENTICATED') ||
+    (status === 400 && upper.includes('API KEY'))
   );
+}
+
+function isQuotaOrRateLimitError(err: unknown): boolean {
+  const { status, text } = getErrorDetails(err);
+  const upper = text.toUpperCase();
+  const lower = text.toLowerCase();
+  return (
+    status === 429 ||
+    upper.includes('RESOURCE_EXHAUSTED') ||
+    lower.includes('rate limit') ||
+    lower.includes('too many requests') ||
+    lower.includes('quota')
+  );
+}
+
+function isKeyFailoverError(err: unknown): boolean {
+  return isKeyAuthOrPermissionError(err) || isQuotaOrRateLimitError(err);
 }
 
 function isModelNotFoundError(err: unknown): boolean {
@@ -283,53 +368,90 @@ function isServiceUnavailableError(err: unknown): boolean {
     lower.includes('overloaded') ||
     lower.includes('temporarily unavailable') ||
     lower.includes('try again later') ||
-    lower.includes('resource_exhausted') ||
     lower.includes('econnreset') ||
     lower.includes('etimedout') ||
     lower.includes('fetch failed')
   );
 }
 
-async function runGeminiWithRetry<T>(
-  task: (model: string) => Promise<T>,
+export async function runGeminiWithKeyFailover<T>(
+  task: (ai: GeminiClientLike, model: string) => Promise<T>,
+  deps: GeminiExecutionDeps = {},
 ): Promise<T> {
-  const attemptPlan: Array<{ model: string; waitAfterFailureMs: number }> = [
-    { model: GEMINI_MODEL_CASCADE[0], waitAfterFailureMs: 1200 },
-    { model: GEMINI_MODEL_CASCADE[0], waitAfterFailureMs: 900 },
-    { model: GEMINI_MODEL_CASCADE[1], waitAfterFailureMs: 900 },
-    { model: GEMINI_MODEL_CASCADE[1], waitAfterFailureMs: 0 },
-  ];
+  const apiKeys =
+    deps.apiKeys !== undefined ? deps.apiKeys : getConfiguredGeminiApiKeys();
+  if (apiKeys.length === 0) {
+    throw new MissingGeminiApiKeyError();
+  }
+
+  const createClient = deps.createClient ?? createGeminiClient;
+  const retryDelayMs = deps.retryDelayMs;
 
   let lastError: unknown;
-  for (let i = 0; i < attemptPlan.length; i += 1) {
-    const { model, waitAfterFailureMs } = attemptPlan[i];
-    try {
-      return await task(model);
-    } catch (err) {
-      lastError = err;
-      const isLastAttempt = i === attemptPlan.length - 1;
-      if (isLastAttempt) {
-        throw err;
-      }
 
-      if (isNonRetryableGeminiError(err)) {
-        throw err;
-      }
+  for (let keyIndex = 0; keyIndex < apiKeys.length; keyIndex += 1) {
+    const apiKey = apiKeys[keyIndex];
+    const ai = createClient(apiKey);
+    const hasNextKey = keyIndex < apiKeys.length - 1;
 
-      const canRetryOrFallback =
-        isServiceUnavailableError(err) || isModelNotFoundError(err);
-      if (!canRetryOrFallback) {
-        throw err;
-      }
+    const attemptPlan: Array<{ model: string; waitAfterFailureMs: number }> = [
+      { model: GEMINI_MODEL_CASCADE[0], waitAfterFailureMs: retryDelayMs ?? 1200 },
+      { model: GEMINI_MODEL_CASCADE[0], waitAfterFailureMs: retryDelayMs ?? 900 },
+      { model: GEMINI_MODEL_CASCADE[1], waitAfterFailureMs: retryDelayMs ?? 900 },
+      { model: GEMINI_MODEL_CASCADE[1], waitAfterFailureMs: 0 },
+    ];
 
-      const { status } = getErrorDetails(err);
-      console.log(
-        `Gemini transient retry on ${model} (attempt ${i + 1}/${attemptPlan.length}, status=${status ?? 'unknown'})`,
-      );
+    let shouldFailoverToNextKey = false;
 
-      if (!isModelNotFoundError(err) && waitAfterFailureMs > 0) {
-        await sleep(waitAfterFailureMs);
+    for (let i = 0; i < attemptPlan.length; i += 1) {
+      const { model, waitAfterFailureMs } = attemptPlan[i];
+      try {
+        return await task(ai, model);
+      } catch (err) {
+        lastError = err;
+        const { status } = getErrorDetails(err);
+
+        if (isKeyFailoverError(err)) {
+          if (hasNextKey) {
+            console.warn(
+              `Gemini API key slot ${keyIndex + 1}/${apiKeys.length} failed (status=${status ?? 'unknown'}); failing over to key slot ${keyIndex + 2}.`,
+            );
+            shouldFailoverToNextKey = true;
+            break;
+          }
+          throw err;
+        }
+
+        const canRetrySameKey =
+          isServiceUnavailableError(err) || isModelNotFoundError(err);
+        if (!canRetrySameKey) {
+          throw err;
+        }
+
+        const isLastModelAttempt = i === attemptPlan.length - 1;
+        if (isLastModelAttempt) {
+          if (hasNextKey) {
+            console.warn(
+              `Gemini API key slot ${keyIndex + 1}/${apiKeys.length} exhausted transient retries (status=${status ?? 'unknown'}); trying key slot ${keyIndex + 2}.`,
+            );
+            shouldFailoverToNextKey = true;
+            break;
+          }
+          throw err;
+        }
+
+        console.log(
+          `Gemini transient retry on ${model} via key slot ${keyIndex + 1}/${apiKeys.length} (attempt ${i + 1}/${attemptPlan.length}, status=${status ?? 'unknown'})`,
+        );
+
+        if (!isModelNotFoundError(err) && waitAfterFailureMs > 0) {
+          await sleep(waitAfterFailureMs);
+        }
       }
+    }
+
+    if (!shouldFailoverToNextKey) {
+      break;
     }
   }
 
@@ -342,26 +464,33 @@ export interface HandlerResult {
 }
 
 function buildGeminiErrorResult(err: unknown): HandlerResult {
-  console.warn('Gemini API error:', err instanceof Error ? err.message : String(err));
-  const { status, text } = getErrorDetails(err);
-  const upper = text.toUpperCase();
+  console.warn('Gemini API error:', sanitizeErrorMessageForLog(err));
 
-  if (upper.includes('PERMISSION_DENIED') || upper.includes('API_KEY_INVALID')) {
+  if (err instanceof MissingGeminiApiKeyError) {
     return {
-      status: 403,
+      status: 503,
       body: {
-        error:
-          'Gemini API key is invalid or missing. Check GEMINI_API_KEY in Settings > Secrets.',
+        error: 'AI service API key is not configured on the server.',
       },
     };
   }
 
-  if (status === 429 || upper.includes('RESOURCE_EXHAUSTED')) {
+  if (isKeyAuthOrPermissionError(err)) {
+    return {
+      status: 403,
+      body: {
+        error:
+          'AI service authentication failed across the configured API keys. Please verify your server API keys in Settings > Secrets.',
+      },
+    };
+  }
+
+  if (isQuotaOrRateLimitError(err)) {
     return {
       status: 429,
       body: {
         error:
-          'AI অনুরোধের সাময়িক কোটা পূর্ণ হয়েছে। অনুগ্রহ করে ৩০–৬০ সেকেন্ড পর আবার চেষ্টা করুন অথবা Settings > Secrets-এ API Key যাচাই করুন।',
+          'AI অনুরোধের সাময়িক কোটা পূর্ণ হয়েছে। অনুগ্রহ করে ৩০–৬০ সেকেন্ড পর আবার চেষ্টা করুন।',
       },
     };
   }
@@ -435,15 +564,13 @@ export async function verifyBearerTokenFromHeader(
   }
 }
 
-export async function executeNoticeSummarize(rawBody: unknown): Promise<HandlerResult> {
-  const ai = getGeminiClient();
-  if (!ai) {
-    return {
-      status: 503,
-      body: {
-        error: 'GEMINI_API_KEY is not configured. Add it in Settings > Secrets.',
-      },
-    };
+export async function executeNoticeSummarize(
+  rawBody: unknown,
+  deps: GeminiExecutionDeps = {},
+): Promise<HandlerResult> {
+  const apiKeys = deps.apiKeys ?? getConfiguredGeminiApiKeys();
+  if (apiKeys.length === 0) {
+    return buildGeminiErrorResult(new MissingGeminiApiKeyError());
   }
 
   const { title, content, preferredLanguage } = (rawBody ?? {}) as {
@@ -476,37 +603,39 @@ export async function executeNoticeSummarize(rawBody: unknown): Promise<HandlerR
       : 'Write in clear, natural Bengali if the notice is in Bengali or if helpful for BSPI students, and ALWAYS keep person names (e.g., teachers, principals, students) and official English terms/codes in their exact original English spelling—never transliterate English person names into Bengali script.';
 
   try {
-    const response = await runGeminiWithRetry((model) =>
-      ai.models.generateContent({
-        model,
-        contents: `Summarize this official campus notice clearly for students and faculty.\n\nTitle: ${title.trim()}\n\nContent:\n${content.trim()}`,
-        config: {
-          systemInstruction: `You are a concise academic assistant for Bangladesh Sweden Polytechnic Institute (BSPI), Kaptai. Extract an accurate, short summary, key bullet points, and concrete deadlines/action items from the notice without inventing facts. ${languageDirective}`,
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              summary: {
-                type: Type.STRING,
-                description:
-                  'A crisp 1-2 sentence executive summary of the notice.',
+    const response = await runGeminiWithKeyFailover(
+      (ai, model) =>
+        ai.models.generateContent({
+          model,
+          contents: `Summarize this official campus notice clearly for students and faculty.\n\nTitle: ${title.trim()}\n\nContent:\n${content.trim()}`,
+          config: {
+            systemInstruction: `You are a concise academic assistant for Bangladesh Sweden Polytechnic Institute (BSPI), Kaptai. Extract an accurate, short summary, key bullet points, and concrete deadlines/action items from the notice without inventing facts. ${languageDirective}`,
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                summary: {
+                  type: Type.STRING,
+                  description:
+                    'A crisp 1-2 sentence executive summary of the notice.',
+                },
+                keyPoints: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                  description: '3 to 5 concise key points from the notice.',
+                },
+                actionItems: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                  description:
+                    'Specific deadlines, required actions, or dates mentioned (empty array if none).',
+                },
               },
-              keyPoints: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description: '3 to 5 concise key points from the notice.',
-              },
-              actionItems: {
-                type: Type.ARRAY,
-                items: { type: Type.STRING },
-                description:
-                  'Specific deadlines, required actions, or dates mentioned (empty array if none).',
-              },
+              required: ['summary', 'keyPoints', 'actionItems'],
             },
-            required: ['summary', 'keyPoints', 'actionItems'],
           },
-        },
-      }),
+        }),
+      { ...deps, apiKeys },
     );
 
     const parsed = JSON.parse((response.text ?? '{}').trim()) as Record<
@@ -522,15 +651,11 @@ export async function executeNoticeSummarize(rawBody: unknown): Promise<HandlerR
 export async function executeCampusChat(
   authUser: DecodedIdToken,
   rawBody: unknown,
+  deps: GeminiExecutionDeps = {},
 ): Promise<HandlerResult> {
-  const ai = getGeminiClient();
-  if (!ai) {
-    return {
-      status: 503,
-      body: {
-        error: 'GEMINI_API_KEY is not configured. Add it in Settings > Secrets.',
-      },
-    };
+  const apiKeys = deps.apiKeys ?? getConfiguredGeminiApiKeys();
+  if (apiKeys.length === 0) {
+    return buildGeminiErrorResult(new MissingGeminiApiKeyError());
   }
 
   const { messages, context } = (rawBody ?? {}) as {
@@ -668,17 +793,20 @@ Source Priority & Honesty Rules:
       parts: [{ text: m.text.slice(0, 4000) }],
     }));
 
-    const response = await runGeminiWithRetry(async (model) => {
-      const chat = ai.chats.create({
-        model,
-        config: { systemInstruction },
-        history,
-      });
+    const response = await runGeminiWithKeyFailover(
+      async (ai, model) => {
+        const chat = ai.chats.create({
+          model,
+          config: { systemInstruction },
+          history,
+        });
 
-      return chat.sendMessage({
-        message: latest.text.slice(0, 4000),
-      });
-    });
+        return chat.sendMessage({
+          message: latest.text.slice(0, 4000),
+        });
+      },
+      { ...deps, apiKeys },
+    );
 
     return {
       status: 200,
@@ -922,6 +1050,7 @@ function normalizeExtractedSession(raw: unknown): string {
 export async function executeExtractSheet(
   caller: DecodedIdToken,
   rawBody: unknown,
+  deps: GeminiExecutionDeps = {},
 ): Promise<HandlerResult> {
   if (!isModeratorOrAdmin(caller)) {
     return {
@@ -932,14 +1061,9 @@ export async function executeExtractSheet(
     };
   }
 
-  const ai = getGeminiClient();
-  if (!ai) {
-    return {
-      status: 503,
-      body: {
-        error: 'GEMINI_API_KEY is not configured. Add it in Settings > Secrets.',
-      },
-    };
+  const apiKeys = deps.apiKeys ?? getConfiguredGeminiApiKeys();
+  if (apiKeys.length === 0) {
+    return buildGeminiErrorResult(new MissingGeminiApiKeyError());
   }
 
   const { kindHint, mimeType, base64Data } = (rawBody ?? {}) as {
@@ -1009,108 +1133,109 @@ Extraction Rules:
    - Set is_guest_teacher = true ONLY when the designation or text indicates guest/part-time/visiting ("খন্ডকালীন", "অতিথি", "Guest", "Part-time", "Visiting"); otherwise false.
    - For each person shown in a photo card, return "photo_box": { ymin, xmin, ymax, xmax } in normalized 0..1000 coordinates tightly enclosing the portrait photo frame ONLY (exclude the text caption below the portrait).`;
 
-  const extractWithModel = async (model: string) =>
-    ai.models.generateContent({
-      model,
-      contents: {
-        parts: [
-          {
-            inlineData: {
-              mimeType: cleanMime,
-              data: cleanBase64,
-            },
-          },
-          { text: promptText },
-        ],
-      },
-      config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            detectedKind: { type: Type.STRING },
-            headerDepartment: {
-              type: Type.STRING,
-              description:
-                'Department/Technology name printed in the sheet header above the table, or empty string if absent.',
-            },
-            headerShift: {
-              type: Type.STRING,
-              description:
-                'Shift printed in the sheet header (e.g. "1st Shift", "2nd Shift"), or empty string if absent.',
-            },
-            headerSemester: {
-              type: Type.STRING,
-              description:
-                'Semester printed in the sheet header above the table (e.g. "4th Semester"), or empty string if absent.',
-            },
-            headerSession: {
-              type: Type.STRING,
-              description:
-                'Academic session printed in the sheet header (e.g. "2023-24"), or empty string if absent.',
-            },
-            students: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  full_name: { type: Type.STRING },
-                  roll_number: { type: Type.STRING },
-                  registration_number: { type: Type.STRING },
-                  department: { type: Type.STRING },
-                  shift: { type: Type.STRING },
-                  semester: { type: Type.STRING },
-                  session: { type: Type.STRING },
-                  batch: { type: Type.STRING },
-                  section: { type: Type.STRING },
+  try {
+    const response = await runGeminiWithKeyFailover(
+      (ai, model) =>
+        ai.models.generateContent({
+          model,
+          contents: {
+            parts: [
+              {
+                inlineData: {
+                  mimeType: cleanMime,
+                  data: cleanBase64,
                 },
-                required: ['full_name', 'roll_number'],
               },
-            },
-            faculty: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  full_name: { type: Type.STRING },
-                  designation: { type: Type.STRING },
-                  department: { type: Type.STRING },
-                  shift: { type: Type.STRING },
-                  is_guest_teacher: { type: Type.BOOLEAN },
-                  contact_phone: { type: Type.STRING },
-                  contact_email: { type: Type.STRING },
-                  qualification: { type: Type.STRING },
-                  subjects: { type: Type.STRING },
-                  photo_box: {
+              { text: promptText },
+            ],
+          },
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                detectedKind: { type: Type.STRING },
+                headerDepartment: {
+                  type: Type.STRING,
+                  description:
+                    'Department/Technology name printed in the sheet header above the table, or empty string if absent.',
+                },
+                headerShift: {
+                  type: Type.STRING,
+                  description:
+                    'Shift printed in the sheet header (e.g. "1st Shift", "2nd Shift"), or empty string if absent.',
+                },
+                headerSemester: {
+                  type: Type.STRING,
+                  description:
+                    'Semester printed in the sheet header above the table (e.g. "4th Semester"), or empty string if absent.',
+                },
+                headerSession: {
+                  type: Type.STRING,
+                  description:
+                    'Academic session printed in the sheet header (e.g. "2023-24"), or empty string if absent.',
+                },
+                students: {
+                  type: Type.ARRAY,
+                  items: {
                     type: Type.OBJECT,
                     properties: {
-                      ymin: { type: Type.INTEGER },
-                      xmin: { type: Type.INTEGER },
-                      ymax: { type: Type.INTEGER },
-                      xmax: { type: Type.INTEGER },
+                      full_name: { type: Type.STRING },
+                      roll_number: { type: Type.STRING },
+                      registration_number: { type: Type.STRING },
+                      department: { type: Type.STRING },
+                      shift: { type: Type.STRING },
+                      semester: { type: Type.STRING },
+                      session: { type: Type.STRING },
+                      batch: { type: Type.STRING },
+                      section: { type: Type.STRING },
                     },
+                    required: ['full_name', 'roll_number'],
                   },
                 },
-                required: ['full_name', 'designation'],
+                faculty: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      full_name: { type: Type.STRING },
+                      designation: { type: Type.STRING },
+                      department: { type: Type.STRING },
+                      shift: { type: Type.STRING },
+                      is_guest_teacher: { type: Type.BOOLEAN },
+                      contact_phone: { type: Type.STRING },
+                      contact_email: { type: Type.STRING },
+                      qualification: { type: Type.STRING },
+                      subjects: { type: Type.STRING },
+                      photo_box: {
+                        type: Type.OBJECT,
+                        properties: {
+                          ymin: { type: Type.INTEGER },
+                          xmin: { type: Type.INTEGER },
+                          ymax: { type: Type.INTEGER },
+                          xmax: { type: Type.INTEGER },
+                        },
+                      },
+                    },
+                    required: ['full_name', 'designation'],
+                  },
+                },
               },
+              required: [
+                'detectedKind',
+                'headerDepartment',
+                'headerShift',
+                'headerSemester',
+                'headerSession',
+                'students',
+                'faculty',
+              ],
             },
           },
-          required: [
-            'detectedKind',
-            'headerDepartment',
-            'headerShift',
-            'headerSemester',
-            'headerSession',
-            'students',
-            'faculty',
-          ],
-        },
-      },
-    });
-
-  try {
-    const response = await runGeminiWithRetry((model) => extractWithModel(model));
+        }),
+      { ...deps, apiKeys },
+    );
 
     const rawJson = JSON.parse((response.text ?? '{}').trim()) as {
       detectedKind?: unknown;
@@ -2259,11 +2384,10 @@ export function createExpressApp(deps: ServerDeps = {}) {
     '/api/ai/pdf-qa',
     requireFirebaseAuth,
     async (req: AuthenticatedRequest, res: Response) => {
-      const ai = getGeminiClient();
-      if (!ai) {
-        res.status(503).json({
-          error: 'GEMINI_API_KEY is not configured. Add it in Settings > Secrets.',
-        });
+      const apiKeys = getConfiguredGeminiApiKeys();
+      if (apiKeys.length === 0) {
+        const missingRes = buildGeminiErrorResult(new MissingGeminiApiKeyError());
+        res.status(missingRes.status).json(missingRes.body);
         return;
       }
 
@@ -2290,15 +2414,17 @@ export function createExpressApp(deps: ServerDeps = {}) {
           text: `Document Title: ${note.title} (${note.subject} - ${note.department})\n\nStudent Question: ${question.trim().slice(0, 3000)}`,
         };
 
-        const response = await runGeminiWithRetry((model) =>
-          ai.models.generateContent({
-            model,
-            contents: { parts: [docPart, promptPart] },
-            config: {
-              systemInstruction:
-                'You are a concise academic tutor for BSPI students. Answer strictly from the attached study document in short, clear points (cite definitions or formulas briefly, and note clearly if something is missing). Reply in simple, polite Bengali for Bengali/Banglish questions unless English is requested, and ALWAYS keep English person names and technical terms in exact original English spelling.',
-            },
-          }),
+        const response = await runGeminiWithKeyFailover(
+          (ai, model) =>
+            ai.models.generateContent({
+              model,
+              contents: { parts: [docPart, promptPart] },
+              config: {
+                systemInstruction:
+                  'You are a concise academic tutor for BSPI students. Answer strictly from the attached study document in short, clear points (cite definitions or formulas briefly, and note clearly if something is missing). Reply in simple, polite Bengali for Bengali/Banglish questions unless English is requested, and ALWAYS keep English person names and technical terms in exact original English spelling.',
+              },
+            }),
+          { apiKeys },
         );
 
         res.json({

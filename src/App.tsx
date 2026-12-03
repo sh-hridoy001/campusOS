@@ -1269,9 +1269,7 @@ export default function App() {
       <div className="min-h-screen flex items-center justify-center p-6">
         <div className="w-full max-w-sm bg-white/85 backdrop-blur-md border border-slate-200 rounded-xl p-6 space-y-4">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-blue-700 text-white flex items-center justify-center font-display font-bold shrink-0">
-              C
-            </div>
+            <BspiCrestBadge size="md" />
             <div className="space-y-1.5 flex-1">
               <div className="h-4 bg-slate-200 rounded w-32 animate-pulse" />
               <div className="h-3 bg-slate-100 rounded w-44 animate-pulse" />
@@ -1294,8 +1292,8 @@ export default function App() {
     return (
       <div className="min-h-screen flex items-center justify-center p-6">
         <div className="w-full max-w-sm bg-white/85 backdrop-blur-md border border-slate-200 rounded-xl p-6 space-y-3 text-center">
-          <div className="w-9 h-9 rounded-lg bg-blue-700 text-white flex items-center justify-center font-display font-bold mx-auto">
-            C
+          <div className="flex justify-center">
+            <BspiCrestBadge size="md" />
           </div>
           <p className="text-sm font-semibold text-slate-800">
             {t(

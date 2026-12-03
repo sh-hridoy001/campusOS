@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
   Building2,
+  ChevronDown,
+  Eye,
   LayoutGrid,
   Pencil,
   Plus,
@@ -9,10 +11,12 @@ import {
   Search,
   ShieldCheck,
   Table2,
+  Trash2,
   Upload,
   Users,
   X,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import { BSPI_INSTITUTE } from '../data/bspi';
 import {
   BSPI_DEPARTMENTS,
@@ -36,7 +40,10 @@ import {
   localizeShift,
   useLanguage,
 } from '../lib/i18n';
+import { formatFirebaseError } from '../lib/firebase';
+import { deleteStudentDirectoryRecord } from '../lib/studentDirectory';
 import { deduplicateStudentDirectoryRecords } from '../lib/studentMerge';
+import { useToast } from './ToastProvider';
 
 interface StudentDirectoryPanelProps {
   profile: UserProfile;
@@ -48,6 +55,8 @@ interface StudentDirectoryPanelProps {
 
 type ViewMode = 'card' | 'table';
 
+const BATCH_SIZE = 10;
+
 export function StudentDirectoryPanel({
   profile,
   campusStudents,
@@ -56,6 +65,7 @@ export function StudentDirectoryPanel({
   onSelectBioTarget,
 }: StudentDirectoryPanelProps) {
   const { lang, t } = useLanguage();
+  const { showToast } = useToast();
   const [deptFilter, setDeptFilter] = useState<string>('All');
   const [semesterFilter, setSemesterFilter] = useState<string>('All');
   const [shiftFilter, setShiftFilter] = useState<string>('All');
@@ -66,6 +76,9 @@ export function StudentDirectoryPanel({
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingStudent, setEditingStudent] =
     useState<CampusStudentRecord | null>(null);
+  const [expandedStudentId, setExpandedStudentId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const canManageStudents =
     profile.role === 'admin' || profile.role === 'manager';
@@ -104,7 +117,9 @@ export function StudentDirectoryPanel({
       const val = (s.batch || s.session || '').trim();
       if (val) set.add(val);
     }
-    return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    return Array.from(set).sort((a, b) =>
+      a.localeCompare(b, undefined, { numeric: true }),
+    );
   }, [validStudents]);
 
   const sectionOptions = useMemo(() => {
@@ -134,7 +149,10 @@ export function StudentDirectoryPanel({
         if (!q) return true;
         return (
           s.full_name.toLowerCase().includes(q) ||
-          s.roll_number.toLowerCase().includes(q)
+          s.roll_number.toLowerCase().includes(q) ||
+          (s.registration_number || '').toLowerCase().includes(q) ||
+          (s.session || '').toLowerCase().includes(q) ||
+          (s.batch || '').toLowerCase().includes(q)
         );
       })
       .sort((a, b) =>
@@ -149,6 +167,15 @@ export function StudentDirectoryPanel({
     sectionFilter,
     searchQuery,
   ]);
+
+  const studentBatches = useMemo(() => {
+    const list = filteredStudents.slice(0, 240);
+    const chunks: CampusStudentRecord[][] = [];
+    for (let i = 0; i < list.length; i += BATCH_SIZE) {
+      chunks.push(list.slice(i, i + BATCH_SIZE));
+    }
+    return chunks;
+  }, [filteredStudents]);
 
   const hasFilters =
     deptFilter !== 'All' ||
@@ -167,10 +194,49 @@ export function StudentDirectoryPanel({
     setSearchQuery('');
   }
 
+  async function handleConfirmDelete(student: CampusStudentRecord) {
+    if (!canManageStudents || deletingId) return;
+    setDeletingId(student.id);
+    try {
+      await deleteStudentDirectoryRecord(student.id);
+      setConfirmDeleteId(null);
+      setExpandedStudentId((curr) => (curr === student.id ? null : curr));
+      showToast({
+        type: 'success',
+        title: t('শিক্ষার্থী মুছে ফেলা হয়েছে', 'Student record removed'),
+        description: `${student.full_name} (${student.roll_number})`,
+      });
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: t('মুছে ফেলা ব্যর্থ হয়েছে', 'Delete failed'),
+        description: formatFirebaseError(err),
+      });
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  function handleCardClick(student: CampusStudentRecord) {
+    const isTouchPrimary =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(hover: none)').matches;
+    if (isTouchPrimary && expandedStudentId !== student.id) {
+      setExpandedStudentId(student.id);
+      return;
+    }
+    onSelectBioTarget({ kind: 'student', record: student });
+  }
+
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-slate-200/80">
+      <motion.div
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+        className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-slate-200/80"
+      >
         <div className="min-w-0 flex-1">
           <p className="text-xs font-medium text-slate-500">
             {t(
@@ -178,10 +244,12 @@ export function StudentDirectoryPanel({
               `${BSPI_INSTITUTE.fullName} · Campus Directory`,
             )}
           </p>
-          <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-            {t('শিক্ষার্থী ডিরেক্টরি', 'Student Directory')}
+          <h1 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight">
+            <span className="campus-kinetic-heading">
+              {t('শিক্ষার্থী ডিরেক্টরি', 'Student Directory')}
+            </span>
           </h1>
-          <p className="mt-1.5 text-sm text-slate-600 max-w-2xl">
+          <p className="mt-2 text-sm text-slate-600 max-w-2xl">
             {t(
               'BSPI-এর ৬টি নির্ধারিত টেকনোলজি, সেমিস্টার, শিফট, ব্যাচ ও সেকশন অনুযায়ী রোল সিরিয়াল অনুসারে শিক্ষার্থীদের তালিকা দেখুন।',
               'Browse BSPI students sorted by roll serial across the 6 technologies, semesters, shifts, batches, and sections.',
@@ -226,12 +294,15 @@ export function StudentDirectoryPanel({
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
-      </div>
+      </motion.div>
 
-      {/* 6 BSPI Technologies Quick Tabs */}
-      <section
+      {/* 6 BSPI Technologies Quick Tabs & Search Filters */}
+      <motion.section
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.3, delay: 0.04, ease: [0.22, 1, 0.36, 1] }}
         aria-label={t('টেকনোলজি নির্বাচন', 'Technology selector')}
-        className="bg-white/95 border border-slate-200/90 rounded-2xl p-4 space-y-4"
+        className="campus-spotlight-card bg-white/95 border border-slate-200/90 rounded-2xl p-4 space-y-4 campus-theme-transition"
       >
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
@@ -289,8 +360,8 @@ export function StudentDirectoryPanel({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={t(
-                'নাম বা রোল নম্বর দিয়ে খুঁজুন...',
-                'Search by name or roll number...',
+                'নাম, বোর্ড রোল, রেজিস্ট্রেশন বা সেশন...',
+                'Name, board roll, reg, or session',
               )}
               className="w-full pl-8 pr-8 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
             />
@@ -354,7 +425,7 @@ export function StudentDirectoryPanel({
             onChange={(e) => setSectionFilter(e.target.value)}
             className="lg:col-span-2 px-3 py-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-700"
           >
-            <option value="All">{t('সব সেকশন', 'All Sections')}</option>
+            <option value="All">{t('সব সেকশন', 'Section')}</option>
             {sectionOptions.map((sec) => (
               <option key={sec} value={sec}>
                 {t(`সেকশন: ${sec}`, `Section: ${sec}`)}
@@ -426,7 +497,7 @@ export function StudentDirectoryPanel({
             </button>
           </div>
         </div>
-      </section>
+      </motion.section>
 
       {/* Results View */}
       {loading && campusStudents.length === 0 ? (
@@ -460,93 +531,235 @@ export function StudentDirectoryPanel({
           )}
         </div>
       ) : viewMode === 'card' ? (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredStudents.slice(0, 240).map((student) => {
-            return (
-              <div
-                key={student.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => onSelectBioTarget({ kind: 'student', record: student })}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onSelectBioTarget({ kind: 'student', record: student });
-                  }
-                }}
-                className="group text-left bg-white/95 border border-slate-200/90 hover:border-blue-300 hover:shadow-sm rounded-xl p-4 transition-all flex items-start gap-3.5 cursor-pointer"
-              >
-                <AvatarBadge
-                  name={student.full_name}
-                  photoUrl={student.photo_url}
-                  size="lg"
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-mono font-bold text-blue-800 tabular-nums">
-                      {t('রোল', 'Roll')}: {student.roll_number}
-                    </span>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap">
-                        {localizeShift(student.shift, lang)}
-                      </span>
-                      {canManageStudents && (
+        <div className="space-y-3">
+          {studentBatches.map((batch, batchIndex) => (
+            <motion.div
+              key={`${deptFilter}-${semesterFilter}-${shiftFilter}-${batchFilter}-${sectionFilter}-${batchIndex}`}
+              initial={{ opacity: 0, y: 10 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.04 }}
+              transition={{
+                duration: 0.28,
+                delay: batchIndex === 0 ? 0.04 : 0,
+                ease: [0.22, 1, 0.36, 1],
+              }}
+              className="space-y-2.5"
+            >
+              {batch.map((student) => {
+                const isExpanded = expandedStudentId === student.id;
+                const isConfirmingDelete = confirmDeleteId === student.id;
+                const isDeleting = deletingId === student.id;
+                const isLinked = Boolean(student.linked_uid);
+                const statusLabel = isLinked
+                  ? t('নিবন্ধিত অ্যাকাউন্ট', 'Linked Account')
+                  : t('ডিরেক্টরি রেকর্ড', 'Directory Record');
+
+                return (
+                  <div
+                    key={student.id}
+                    data-expanded={isExpanded ? 'true' : 'false'}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => handleCardClick(student)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectBioTarget({ kind: 'student', record: student });
+                      }
+                    }}
+                    className="campus-student-card campus-spotlight-card overflow-hidden bg-white/95 border border-slate-200/90 rounded-2xl px-4 py-3.5 cursor-pointer"
+                  >
+                    {/* At Rest: Clean Compact Horizontal Layout */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-center gap-3.5 min-w-0 flex-1">
+                        <span
+                          className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg border tabular-nums whitespace-nowrap shrink-0"
+                          style={{
+                            backgroundColor: 'var(--campus-accent-soft)',
+                            borderColor: 'var(--campus-accent-border)',
+                            color: 'var(--campus-accent-text)',
+                          }}
+                        >
+                          {t('রোল', 'Roll')} {student.roll_number}
+                        </span>
+
+                        <AvatarBadge
+                          name={student.full_name}
+                          photoUrl={student.photo_url}
+                          size="md"
+                        />
+
+                        <div className="min-w-0 flex-1">
+                          <h2 className="text-sm sm:text-[15px] font-bold leading-snug min-w-0">
+                            <span className="campus-kinetic-name truncate">
+                              {student.full_name}
+                            </span>
+                          </h2>
+                          <p className="text-xs text-slate-600 truncate mt-0.5 sm:hidden">
+                            {localizeDepartment(student.department, lang)} ·{' '}
+                            {localizeShift(student.shift, lang)} ·{' '}
+                            {localizeSemester(student.semester, lang)}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="hidden sm:flex items-center gap-4 shrink-0">
+                        <div className="text-right min-w-0">
+                          <p className="text-xs font-medium text-slate-700 truncate max-w-[220px]">
+                            {localizeDepartment(student.department, lang)}
+                          </p>
+                          <p className="text-[11px] text-slate-500 tabular-nums">
+                            {localizeShift(student.shift, lang)} ·{' '}
+                            {localizeSemester(student.semester, lang)}
+                          </p>
+                        </div>
+
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setEditingStudent(student);
-                            setEditorOpen(true);
+                            setExpandedStudentId((curr) =>
+                              curr === student.id ? null : student.id,
+                            );
                           }}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200 cursor-pointer"
-                          aria-label={t(`${student.full_name} এডিট`, `Edit ${student.full_name}`)}
-                          title={t('তথ্য এডিট করুন', 'Edit record')}
+                          aria-label={t(
+                            `${student.full_name} বিস্তারিত টগল`,
+                            `Toggle details for ${student.full_name}`,
+                          )}
+                          aria-expanded={isExpanded}
+                          className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100/70 cursor-pointer"
                         >
-                          <Pencil className="w-3 h-3" />
-                          <span>{t('এডিট', 'Edit')}</span>
+                          <ChevronDown className="w-4 h-4 campus-student-chevron" />
                         </button>
-                      )}
+                      </div>
+                    </div>
+
+                    {/* Smooth Expanding Tray (Hover / Focus / Tap) */}
+                    <div className="campus-student-expand">
+                      <div className="campus-student-expand-inner">
+                        <div className="mt-3 pt-3 border-t border-black/[0.06] dark:border-white/10 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-2 text-xs">
+                            <div>
+                              <span className="block text-[10px] font-medium text-slate-400">
+                                {t('সেশন', 'Session')}
+                              </span>
+                              <span className="font-medium text-slate-800 tabular-nums">
+                                {student.session || '—'}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="block text-[10px] font-medium text-slate-400">
+                                {t('ব্যাচ', 'Batch')}
+                              </span>
+                              <span className="font-medium text-slate-800 tabular-nums">
+                                {student.batch || '—'}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="block text-[10px] font-medium text-slate-400">
+                                {t('সেকশন', 'Section')}
+                              </span>
+                              <span className="font-medium text-slate-800">
+                                {student.section || '—'}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="block text-[10px] font-medium text-slate-400">
+                                {t('অবস্থা', 'Status')}
+                              </span>
+                              <span
+                                className={`font-medium ${
+                                  isLinked ? 'text-emerald-700' : 'text-slate-700'
+                                }`}
+                              >
+                                {statusLabel}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Quick Action Controls */}
+                          <div
+                            className="flex flex-wrap items-center gap-2 shrink-0"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onSelectBioTarget({ kind: 'student', record: student })
+                              }
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-800 text-xs font-semibold text-slate-700 transition-colors whitespace-nowrap cursor-pointer active:scale-[0.98]"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>{t('বিস্তারিত দেখুন', 'View Details')}</span>
+                            </button>
+
+                            {canManageStudents && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingStudent(student);
+                                    setEditorOpen(true);
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200 text-xs font-semibold text-slate-700 transition-colors whitespace-nowrap cursor-pointer active:scale-[0.98]"
+                                  aria-label={t(
+                                    `${student.full_name} এডিট`,
+                                    `Edit ${student.full_name}`,
+                                  )}
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                  <span>{t('এডিট', 'Edit')}</span>
+                                </button>
+
+                                {isConfirmingDelete ? (
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleConfirmDelete(student)}
+                                      disabled={isDeleting}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                      <span>
+                                        {isDeleting
+                                          ? t('মুছে ফেলা হচ্ছে...', 'Deleting...')
+                                          : t('নিশ্চিত করুন', 'Confirm Delete')}
+                                      </span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteId(null)}
+                                      disabled={isDeleting}
+                                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                                    >
+                                      {t('বাতিল', 'Cancel')}
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(student.id)}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-200/80 bg-red-50/50 hover:bg-red-100 text-xs font-semibold text-red-700 transition-colors whitespace-nowrap cursor-pointer active:scale-[0.98]"
+                                    aria-label={t(
+                                      `${student.full_name} মুছুন`,
+                                      `Delete ${student.full_name}`,
+                                    )}
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>{t('মুছুন', 'Delete')}</span>
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   </div>
-                  <h2 className="mt-0.5 text-sm sm:text-base font-bold text-slate-900 group-hover:text-blue-800 truncate transition-colors">
-                    {student.full_name}
-                  </h2>
-                  <p className="text-xs text-slate-600 truncate mt-0.5">
-                    {localizeDepartment(student.department, lang)}
-                  </p>
-                  <div className="mt-2 pt-2 border-t border-slate-200/70 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-500 tabular-nums">
-                    <span className="font-medium text-slate-700">
-                      {localizeSemester(student.semester, lang)}
-                    </span>
-                    {student.batch && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          {t('ব্যাচ', 'Batch')}: {student.batch}
-                        </span>
-                      </>
-                    )}
-                    {student.session && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          {t('সেশন', 'Session')}: {student.session}
-                        </span>
-                      </>
-                    )}
-                    {student.section && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          {t('সেকশন', 'Section')}: {student.section}
-                        </span>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+                );
+              })}
+            </motion.div>
+          ))}
         </div>
       ) : (
         <div className="bg-white/95 border border-slate-200/90 rounded-2xl overflow-hidden">
@@ -585,7 +798,7 @@ export function StudentDirectoryPanel({
                       onClick={() =>
                         onSelectBioTarget({ kind: 'student', record: student })
                       }
-                      className="hover:bg-slate-50/75 cursor-pointer"
+                      className="campus-student-row hover:bg-slate-50/75 cursor-pointer transition-colors"
                     >
                       <td className="py-2.5 px-4 font-mono text-xs font-bold text-blue-800 tabular-nums whitespace-nowrap">
                         {student.roll_number}
@@ -597,7 +810,7 @@ export function StudentDirectoryPanel({
                             photoUrl={student.photo_url}
                             size="sm"
                           />
-                          <span className="truncate font-semibold">
+                          <span className="campus-kinetic-name truncate font-semibold">
                             {student.full_name}
                           </span>
                         </div>

@@ -121,11 +121,18 @@ test('TopNavShell.tsx implements BSPI crest logo, 36px aligned controls, pill na
   assert.match(navSource, /animate-pulse/);
 });
 
-test('Dashboard, routine, and notice cards apply campus-spotlight-card tracking', () => {
+test('Routines, Notices, and Overview apply campus-spotlight-card tracking & Overview displays clean hero banner without link repetition', () => {
   const overviewSource = readProjectFile('src/components/OverviewPanel.tsx');
   const routinesSource = readProjectFile('src/components/RoutinesPanel.tsx');
   const noticesSource = readProjectFile('src/components/NoticesPanel.tsx');
-  assert.match(overviewSource, /campus-spotlight-card/);
   assert.match(routinesSource, /campus-spotlight-card/);
   assert.match(noticesSource, /campus-spotlight-card/);
+
+  assert.match(overviewSource, /rounded-2xl/);
+  assert.match(overviewSource, /object-cover object-center/);
+  assert.match(overviewSource, /linear-gradient/);
+  assert.match(overviewSource, /campus_architecture_hero_1795622865695\.jpg/);
+  assert.match(overviewSource, /'Ask AI Assistant'/);
+  assert.doesNotMatch(overviewSource, /Quick Campus Actions/);
+  assert.doesNotMatch(overviewSource, /Campus Links/);
 });
